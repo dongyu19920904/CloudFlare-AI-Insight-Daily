@@ -10,6 +10,12 @@ const CATALOG_URL = 'https://www.aivora.cn/products';
 const PUBLIC_PRODUCTS_URL = 'https://www.aivora.cn/api/v1/public/products?page=1&page_size=50';
 const DICTATION_HELP = 'https://help.openai.com/en/articles/12168547-voice-dictation-faq';
 const FLOW_CREDITS_HELP = 'https://support.google.com/googleone/answer/16287445?hl=zh-Hans';
+const GOOGLE_ACCOUNT_HELP = 'https://support.google.com/accounts/answer/40695?hl=zh-Hans';
+const GEMINI_IOS_PLAN_PATH = /^https:\/\/www\.aivora\.cn\/products\/gemini-pro-(?:[a-z0-9]+-)*ios-monthly$/i;
+const GEMINI_IOS_PLAN_NAME = /^Gemini\s+Pro\s*(?:[|｜]\s*)?iOS\s+充值\s*(?:【月卡】)?$/i;
+const GEMINI_ACCOUNT_QUESTION = 'Gemini 突然打不开，是账号停用还是会员到期？';
+const ACCOUNT_WORD = /账号|帐号|账户|\baccounts?\b/i;
+const SUSPENSION_WORD = /停用|暂停|被封|封禁|封号|冻结|\b(?:banned|disabled|suspended)\b/i;
 const MAX_OFFER_CHECKS = 3;
 const ANTIGRAVITY = /antigravity|反重力/i;
 const DICTATION_RENEWAL_PATH = /^https:\/\/www\.aivora\.cn\/products\/chatgpt-plus-[a-z0-9-]*renewal[a-z0-9-]*$/i;
@@ -161,6 +167,47 @@ function isNativeRenewal(name) {
   return /\bChatGPT\s+(?:Plus|Go)\b.*(?:续费|充值)/i.test(name) && !/中转|镜像|接码|额度|团队|\bAPI\b/i.test(name);
 }
 
+function isAccountSuspension(text) {
+  return text.split(/[。！？!?；;\r\n，,：:]/u).some(clause => ACCOUNT_WORD.test(clause) && SUSPENSION_WORD.test(clause));
+}
+
+function isGeminiAccountRecovery(text) {
+  if (!/\bGemini\b/i.test(text)) return false;
+  return /(?:\bGoogle\b|谷歌)\s*(?:账号|帐号|账户|accounts?\b)\s*(?:(?:已|被|遭|曾|一度|突然|was\b|were\b|is\b|are\b|temporarily\b)\s*){0,3}(?:停用|暂停|被封|封禁|封号|冻结|banned\b|disabled\b|suspended\b)/i.test(text) ||
+    /(?:\bGoogle\b|谷歌)\s*(?:停用|暂停|封禁|冻结|disabled\b|suspended\b|banned\b)了?\s*(?:(?:这位用户的|一位用户的|用户的?|这个|该|其|the\b|this\b|an?\b|its\b)\s*)?(?:账号|帐号|账户|accounts?\b)/i.test(text);
+}
+
+function publishedGeminiRecoverySource(markdown, faq, sourceItems = []) {
+  const candidates = new Set(sourceItems.flatMap(item => {
+    const text = String(item);
+    const title = text.match(/^News Title:\s*(.+)$/im)?.[1] || '';
+    const url = text.match(/^Url:\s*(https:\/\/\S+)/im)?.[1];
+    return url && isGeminiAccountRecovery(title) ? [dailyMediaSourceKey(url)] : [];
+  }));
+  if (!candidates.size) return '';
+  const published = new Set(extractDailyMarkdownLinks(markdown.replace(DAILY_FAQ_SECTION, '')).map(({ url }) => dailyMediaSourceKey(url)));
+  return extractDailyMarkdownLinks(faq).find(({ url }) => {
+    const key = dailyMediaSourceKey(url);
+    return key && published.has(key) && candidates.has(key);
+  })?.url;
+}
+
+function renderGeminiAccountRecoveryFaq(sourceUrl, product) {
+  const source = `[当天的停用讨论](${sourceUrl})`;
+  const help = `[Google 官方说明](${GOOGLE_ACCOUNT_HELP})`;
+  const offer = product ? `账号能正常登录、只是 Pro 快到期，再看[爱窝啦·AI账号店的 ${product.name.replace(/[|｜]/g, ' ')}](${product.url})，给自己的账号续订。` : '';
+  return `## **❓ 相关问题**\n\n### ${GEMINI_ACCOUNT_QUESTION}\n\n` +
+    `**看到「账号已停用」，先申诉，别急着续费。** ${source}不能证明是 Gemini 导致的。按${help}申诉，充值不能解封。${offer}`;
+}
+
+function confirmsOwnGoogleAccountRenewal(description) {
+  const clauses = readableText(description).split(/(?<=[。！？!?；;])/u).map(part => part.trim());
+  const own = /^(?:iOS\s*(?:渠道)?\s*)?(?:(?:充值|续费|续订)\s*自己的\s*Google\s*(?:账号|帐号|账户)|(?:给|为)\s*自己的\s*Google\s*(?:账号|帐号|账户)\s*(?:充值|续费|续订))\s*(?:[，,]\s*非成品号)?[。！!；;]?$/i;
+  // Every delivery statement must agree; an affirmative fragment cannot override another clause.
+  const delivery = clauses.filter(part => ACCOUNT_WORD.test(part) || /充值|续费|续订|交付|发货|成品号|独享号|原号|新号|换号/.test(part));
+  return delivery.length > 0 && delivery.every(part => own.test(part));
+}
+
 function hasAvailableShopOffer(html, url) {
   for (const match of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
@@ -173,7 +220,7 @@ function hasAvailableShopOffer(html, url) {
   return false;
 }
 
-async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs) {
+async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, accountRecovery = false) {
   try {
     const html = await fetchText(fetchImpl, product.url, timeoutMs);
     const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
@@ -184,6 +231,7 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
       new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href, timeoutMs)).data;
     if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name || detail.is_sold_out !== false ||
         !detail.skus?.some(sku => sku.is_active === true && sku.is_sold_out === false && sku.stock_status === 'in_stock')) return null;
+    if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return null;
     return { url: product.url, name };
   } catch {
     return null;
@@ -455,6 +503,15 @@ export async function ensureDailyFaqProductLinks(markdown, context = {}, { fetch
             skipped: [{ reason: 'repeated-faq', offerReason: reason }] }, context.recentFaqs);
         }
       }
+      const recoverySource = section && publishedGeminiRecoverySource(content, section[0], context.sourceItems);
+      if (recoverySource || (section && isGeminiAccountRecovery(section[0]))) {
+        if (recoverySource && !isRepeatedDailyFaq(GEMINI_ACCOUNT_QUESTION, 'Gemini', context.recentFaqs)) {
+          return { ...result, markdown: insertStandaloneDailyFaq(content, renderGeminiAccountRecoveryFaq(recoverySource)), skipped: [{ reason }] };
+        }
+        return restoreSourceOnlyFaq({ ...result,
+          markdown: content.slice(0, section.index) + content.slice(section.index + section[0].length),
+          skipped: [{ reason }] }, context.recentFaqs);
+      }
       const safe = await ensureDailyFaqProductLinks(content, { ...context, delivery: null, faqHistoryUnavailable: true }, { fetchImpl, timeoutMs });
       return restoreSourceOnlyFaq({ ...safe, markdown: finalizeDailyShopFaq(safe.markdown), skipped: [{ reason }] }, context.recentFaqs);
     }
@@ -635,6 +692,7 @@ export async function ensureDailyFaqProductLinks(markdown, context = {}, { fetch
 
 function sceneFallback(scene, originalFaq) {
   const { topic, sourceUrl, product, official } = scene;
+  if (scene.accountRecovery) return renderGeminiAccountRecoveryFaq(sourceUrl, product);
   const sourceText = scene.useText || scene.sourceText;
   const label = product.name.replace(/【[^】]*】/g, ' ').replace(/[\[\]\\\r\n|｜]/g, ' ').replace(/\s+/g, ' ').trim();
   const link = '[爱窝啦·AI账号店的 ' + label + '](' + product.url + ')';
@@ -674,6 +732,7 @@ function sceneFallback(scene, originalFaq) {
 
 function matchesDelivery(scene, name) {
   if (scene.dictation) return isNativeRenewal(name);
+  if (scene.accountRecovery) return GEMINI_IOS_PLAN_NAME.test(name);
   if (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText || scene.sourceText))) {
     // Require the storefront's complete affirmative delivery label, not a mention of the feature.
     return /^Gemini\s+(?:Pro|Ultra(?:\s+\d+x)?)\s*(?:[|｜]\s*)?(?:成品号|独享号)(?:【\d+(?:-\d+)?个?月(?:\s+随机发)?】)?\s*含反重力$/i.test(name.trim());
@@ -714,14 +773,18 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     if (!url) return [];
     const visible = text.replace(/^Url:.*$/gmi, '');
     const title = visible.match(/^(?:News Title|Project Name):\s*(.+)$/im)?.[1] || '';
+    const googleRecovery = verifyDelivery && isGeminiAccountRecovery(title);
     const exactFaq = topic => faqSources.has(dailyMediaSourceKey(url)) && matchesDailyFaqTopic(faqQuestion, topic.name);
     return TOPICS.filter((topic) => context.topics.includes(topic.name) && topic.pattern.test(visible) &&
       (!verifyDelivery || (title && !/IPO|融资|市值|估值|股价|黑洞|论文|诉讼|财报|裁员|收购|泄露|传闻/i.test(title) &&
+        !(topic.name === 'Gemini' && isAccountSuspension(title) && !googleRecovery) &&
         (topic.pattern.test(title) || /^Project Name:/im.test(text)))))
       .map((topic) => {
         const faqMatch = exactFaq(topic);
+        const accountRecovery = topic.name === 'Gemini' && googleRecovery;
         return { topic: topic.name, sourceUrl: url, sourceText: text, faqMatch,
-          useText: faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
+          useText: accountRecovery ? 'Gemini 续费' : faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
+          accountRecovery,
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
           flow: verifyDelivery && topic.name === 'Gemini' && /\bGoogle Flow\b/i.test(visible) && ANTIGRAVITY.test(positiveUseText(visible)),
           score: (faqMatch ? 70 : faqSources.has(dailyMediaSourceKey(url)) ? 50 : 0) + (/^(?:ChatGPT|Codex)$/.test(topic.name) ? 20 : 0) +
@@ -744,6 +807,11 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       products = products.concat((context.productUrls || []).filter(url => DICTATION_RENEWAL_PATH.test(url) && !named.has(url))
         .map(url => ({ url, name: 'ChatGPT Plus 续费' })));
     }
+    if (candidate.accountRecovery) {
+      const named = new Set(products.map(({ url }) => url));
+      products = products.concat((context.productUrls || []).filter(url => GEMINI_IOS_PLAN_PATH.test(url) && !named.has(url))
+        .map(url => ({url, name: 'Gemini Pro iOS 充值'})));
+    }
     if (verifyDelivery) products = products.filter(({ url, name }) =>
       context.productUrls?.includes(url) && matchesDelivery(candidate, name));
     else if (candidate.topic === 'ChatGPT' && isChatGptDictation(candidate.sourceText.split('\n')[0])) return [];
@@ -755,7 +823,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const useText = scene.useText;
     const repository = sourceUrl.pathname.split('/').filter(Boolean);
     // A repository can document its integration, not the ChatGPT plan that runs Codex.
-    const officialUrl = scene.dictation ? DICTATION_HELP : scene.flow ? FLOW_CREDITS_HELP
+    const officialUrl = scene.accountRecovery ? GOOGLE_ACCOUNT_HELP : scene.dictation ? DICTATION_HELP : scene.flow ? FLOW_CREDITS_HELP
       : needsCodexPlanEvidence(rule, product) ? FAQ_OFFICIAL_PAGES.Codex
       : sourceUrl.hostname === 'github.com' && repository.length === 2
       ? 'https://raw.githubusercontent.com/' + repository.map(encodeURIComponent).join('/') + '/HEAD/README.md'
@@ -765,13 +833,14 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       ? 'https://antigravity.google/pricing' : FAQ_OFFICIAL_PAGES[scene.topic];
     const [official, verified] = await Promise.all([
       loadFaqReference(officialUrl, fetchImpl, timeoutMs),
-      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs)
+      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, scene.accountRecovery)
         : fetchText(fetchImpl, product.url, timeoutMs).then(html => {
           const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
           return extractCanonical(html) === product.url && eligibleProduct(rule, name, useText) ? { ...product, name } : null;
         }).catch(() => null) : null,
     ]);
-    return { ...scene, official, product: verified && (!verifyDelivery || matchesDelivery(scene, verified.name)) && hasSubscriptionEvidence(rule, verified, official) &&
+    const hasRecoveryEvidence = !scene.accountRecovery || (/停用|disabled/i.test(official?.text || '') && /申诉|appeal/i.test(official?.text || ''));
+    return { ...scene, official, product: verified && (!verifyDelivery || matchesDelivery(scene, verified.name)) && hasSubscriptionEvidence(rule, verified, official) && hasRecoveryEvidence &&
       (!scene.dictation || dictationEvidence(official)) ? verified : null };
   }
   const ranked = fresh.map(candidate => ({ candidate, offers: offersFor(candidate) }));
@@ -813,15 +882,17 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const scene = await verifyScene(pick);
     if (!scene.product) return null;
     // For deliveries that are easily confused, do not let prose change the verified terms.
-    scene.useVerifiedCopy = scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
+    scene.useVerifiedCopy = scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
       (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText)));
     const fallback = sceneFallback(scene, originalFaq);
     const question = fallback.match(/^###\s+([^\r\n]+)/m)?.[1] || fallback.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1];
     if (isRepeatedDailyFaq(question, scene.topic, recent)) return null;
     return { ...context, scene, delivery: { fallback } };
   }
-  if (!picks.length) return withoutOffer('no-matching-unused-product');
+  const selection = { listedProducts: context.products?.length || 0, sitemapProducts: context.productUrls?.length || 0,
+    matchedSources: fresh.length, shortlistedOffers: picks.length };
+  if (!picks.length) return { ...context, delivery: { reason: 'no-matching-unused-product', selection } };
   const completed = await check(picks[0]) || (await Promise.all(picks.slice(1).map(check))).find(Boolean) ||
     withoutOffer('no-candidate-passed-offer-checks');
-  return { ...completed, delivery: { ...completed.delivery, checkedOffers } };
+  return { ...completed, delivery: { ...completed.delivery, checkedOffers, selection } };
 }

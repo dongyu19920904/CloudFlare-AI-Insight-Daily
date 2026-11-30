@@ -1704,6 +1704,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
             debugInfo.dailyFaqSceneTopic = sceneContext.scene?.topic || '';
             debugInfo.dailyFaqVerifiedProductUrl = sceneContext.scene?.product?.url || '';
             debugInfo.dailyFaqOfferCandidatesChecked = sceneContext.delivery?.checkedOffers || 0;
+            if (sceneContext.delivery?.selection) debugInfo.dailyFaqSelection = sceneContext.delivery.selection;
             faqStage = 'optional-copy';
             const faqInput = sceneContext.scene?.useVerifiedCopy || (sceneContext.delivery && !sceneContext.scene) ? null :
                 buildStandaloneDailyFaqPromptInput(dateStr, dailySummaryMarkdownContent, faqSourceItems, sceneContext);

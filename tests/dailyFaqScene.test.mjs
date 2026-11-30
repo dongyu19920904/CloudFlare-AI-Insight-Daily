@@ -417,6 +417,103 @@ test('a multi-news summary does not transfer another product’s coding or enter
   assert.match(result.delivery.fallback, /购买不改变地区限制或开放进度/);
 });
 
+const recoveryNews = 'https://twitter.com/complex_maths/status/2126864616538165581';
+const recoveryHelp = 'https://support.google.com/accounts/answer/40695?hl=zh-Hans';
+const recoveryOffer = { url: `${nov22Catalog}/gemini-pro-ios-monthly`, name: 'Gemini Pro｜iOS 充值【月卡】' };
+const recoveryItem = 'News Title: Google 账号停用引发 Gemini 连带风险讨论\n' +
+  `Url: ${recoveryNews}\nContent Summary: 当事人说已解封，不能认定与 Antigravity 有直接关系。`;
+const recoveryBody = `## 今日焦点 TOP 10\n\n### 1. Google 账号停用后 Gemini 等服务可能同步失效\n\n` +
+  `当事人发过[停用个案](${recoveryNews})，随后表示已经恢复。\n\n`;
+const recoveryDraft = '## **❓ 相关问题**\n\n**Google 账号被封会影响 Gemini 吗，有没有替代方案？**\n\n' +
+  `根据[用户截图](${recoveryNews})，Google 账号曾被停用。Gemini Pro 或 Ultra 的 iOS 充值方式可以绕开账号注册流程的部分风险。\n\n`;
+
+async function replayAccountRecovery({ listed = true, soldOut = false, priorProduct = false,
+  wrongDelivery = false, missingHelp = false, historyUnavailable = false,
+  item = recoveryItem, body = recoveryBody, draft = recoveryDraft } = {}) {
+  const calls = [];
+  const relay = { url: `${nov22Catalog}/gemini-api-relay`, name: 'Gemini API 中转' };
+  const shop = { catalogUrl: nov22Catalog, catalogVerified: true, topics: ['Gemini'], candidateTopics: ['Gemini'],
+    productUrls: [relay.url, recoveryOffer.url], products: listed ? [relay, recoveryOffer] : [relay],
+    sourceItems: [item], faqHistoryUnavailable: historyUnavailable };
+  const fetchImpl = async url => {
+    calls.push(url);
+    if (url === recoveryHelp) return missingHelp ? new Response('', { status: 503 }) : new Response('<main>您的账号已停用，可以申诉。</main>');
+    if (url === recoveryOffer.url) return stockPage(url, recoveryOffer.name);
+    if (url === recoveryOffer.url.replace('/products/', '/api/v1/public/products/')) {
+      const detail = await detailPage(recoveryOffer.url, recoveryOffer.name).json();
+      detail.data.description = { 'zh-CN': wrongDelivery || 'iOS 渠道充值自己的 Google 账号，非成品号。' };
+      detail.data.is_sold_out = soldOut;
+      return Response.json(detail);
+    }
+    return new Response('', { status: 503 });
+  };
+  const result = await runOptional({
+    loadRecentDailyFaqs: async () => historyUnavailable ? null : priorProduct ? [{productUrls:[recoveryOffer.url]}] : [],
+    loadDailyFaqSceneContext: (text, items, context, opts) => loadDailyFaqSceneContext(text, items, context, { ...opts, fetchImpl }),
+    generateContentWithTransportFallback: () => assert.fail('Account recovery must use verified copy, not another model'),
+  })(body + draft + footer, shop, { items: [item] });
+  return { ...result, calls };
+}
+
+test('Gemini account recovery checks a sitemap SKU when the listings omit it, without treating incidental Antigravity as delivery', async () => {
+  for (const listed of [false, true]) {
+    const result = await replayAccountRecovery({ listed });
+    assert.deepEqual(JSON.parse(JSON.stringify(result.debug.dailyFaqProductLinks)), [{topic:'Gemini', ...recoveryOffer}]);
+    assert.ok(result.calls.includes(recoveryOffer.url));
+    assert.ok(result.markdown.includes(recoveryHelp));
+    assert.match(result.markdown, /充值不能解封/);
+    assert.doesNotMatch(result.markdown, /绕开账号注册流程/);
+    assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), recoveryBody + footer);
+  }
+});
+
+test('Gemini account recovery omits the offer for reused, sold-out, wrong-delivery or unverified items but still corrects the draft', async () => {
+  for (const overrides of [{soldOut:true}, {priorProduct:true}, {wrongDelivery:'并非给自己的 Google 账号充值，交付成品号。'},
+    {wrongDelivery:'能给自己的 Google 账号充值吗？本品发成品号，不给原账号充值。'},
+    {wrongDelivery:'给自己的 Google 账号充值目前不支持。'},
+    {wrongDelivery:'iOS 渠道充值自己的 Google 账号。原账号续费目前不支持。'},
+    {wrongDelivery:'iOS 渠道充值自己的 Google 账号。本商品交付为成品号。'},
+    {wrongDelivery:'iOS 渠道充值自己的 Google 账号。另给你一个 Google 账号。'},
+    {wrongDelivery:'iOS 渠道充值自己的 Google 账号。本品发成品号，不给原账号充值。'}, {missingHelp:true}, {historyUnavailable:true}]) {
+    const result = await replayAccountRecovery({ listed:false, ...overrides });
+    assert.equal(result.debug.dailyFaqProductLinks.length, 0);
+    assert.ok(result.markdown.includes(recoveryHelp));
+    assert.match(result.markdown, /充值不能解封/);
+    assert.doesNotMatch(result.markdown, /绕开账号注册流程|aivora\.cn\/products/);
+    assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), recoveryBody + footer);
+    if (overrides.priorProduct || overrides.historyUnavailable) assert.ok(!result.calls.includes(recoveryOffer.url));
+  }
+});
+
+test('incidental Gemini mentions do not turn a different provider’s account suspension into a Google offer', async () => {
+  const body = recoveryBody.replace('Google 账号停用后 Gemini 等服务可能同步失效', 'Claude 账号停用后，用户改试 Gemini');
+  const draft = `## **❓ 相关问题**\n\n**Claude 账号停用后，为什么改试 Gemini？**\n\n[这条讨论](${recoveryNews})是当事人的个人选择。\n\n`;
+  for (const title of ['Claude 账号被停用，用户改用 Gemini', 'Claude 停用了用户账号，用户改用 Gemini',
+    'Google 账号客服谈 Claude 账号停用后的 Gemini 替代']) {
+    const item = recoveryItem.replace('Google 账号停用引发 Gemini 连带风险讨论', title);
+    const result = await replayAccountRecovery({ item, body, draft });
+    assert.equal(result.debug.dailyFaqProductLinks.length, 0);
+    assert.ok(!result.calls.includes(recoveryHelp));
+    assert.equal(result.markdown, body + draft + footer);
+  }
+});
+
+test('a verified case triggers no-offer account guidance even when the FAQ uses different word order', async () => {
+  const draft = recoveryDraft.replace('Google 账号被封会影响 Gemini 吗，有没有替代方案？', '这位用户为什么进不了 Gemini？')
+    .replace('Google 账号曾被停用。', 'Google 停用了这位用户的账号。');
+  const result = await replayAccountRecovery({ draft, listed:false, soldOut:true });
+  assert.ok(result.markdown.includes(recoveryHelp));
+  assert.doesNotMatch(result.markdown, /绕开账号注册流程|aivora\.cn\/products/);
+  assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), recoveryBody + footer);
+});
+
+test('Gemini account recovery never turns an FAQ-only link into evidence from the published article', async () => {
+  const result = await ensureDailyFaqProductLinks(article + recoveryDraft + footer, {
+    sourceItems: [recoveryItem], delivery: { reason: 'no-fresh-published-source' },
+  });
+  assert.equal(result.markdown, article + footer);
+});
+
 test('optional fetch, model, invalid-output and deadline failures leave the ready article unchanged', async () => {
   const ready = article + oldFaq + footer;
   for (const overrides of [
