@@ -11,6 +11,11 @@ const PUBLIC_PRODUCTS_URL = 'https://www.aivora.cn/api/v1/public/products?page=1
 const DICTATION_HELP = 'https://help.openai.com/en/articles/12168547-voice-dictation-faq';
 const FLOW_CREDITS_HELP = 'https://support.google.com/googleone/answer/16287445?hl=zh-Hans';
 const GOOGLE_ACCOUNT_HELP = 'https://support.google.com/accounts/answer/40695?hl=zh-Hans';
+const GROK_BUILD_HOME = 'https://grok.com/build';
+const GROK_BUILD_PRICING = 'https://grok.com/pricing';
+const GROK_BUILD_QUESTION = 'Cursor 改名 Grok Build，旧订阅要重买吗？';
+const GROK_BUILD_RENEWAL = /^Grok\s+Plus\s*[|｜]?\s*充值续费\s*【月卡[·・]\s*含(?:Cursor|Grok Build)】$/i;
+const CURSOR_RENAME = /\bCursor\b\s*(?:(?:已|经|正式|宣布|现在|突然|即将|这次)\s*){0,4}(?:改名|更名|renamed?|rebranded?|is now|becomes)/i;
 const GEMINI_IOS_PLAN_PATH = /^https:\/\/www\.aivora\.cn\/products\/gemini-pro-(?:[a-z0-9]+-)*ios-monthly$/i;
 const GEMINI_IOS_PLAN_NAME = /^Gemini\s+Pro\s*(?:[|｜]\s*)?iOS\s+充值\s*(?:【月卡】)?$/i;
 const GEMINI_ACCOUNT_QUESTION = 'Gemini 突然打不开，是账号停用还是会员到期？';
@@ -47,6 +52,91 @@ function readableText(html) {
 function sourceUrlKeys(text) {
   return [...String(text || '').matchAll(/https?:\/\/[^\s)]+/g)]
     .map(match => dailyMediaSourceKey(match[0])).filter(Boolean);
+}
+
+function faqSourceKey(value) {
+  const key = dailyMediaSourceKey(value);
+  const status = key.match(/^https:\/\/x\.com\/[\w]{1,15}\/status\/(\d+)(?:\?|$)/i)?.[1];
+  return status ? 'x-status:' + status : key;
+}
+
+function faqHistorySourceKey(key) {
+  // Earlier editions may only retain the known repost of the Grok Build announcement.
+  return key === 'x-status:2127487396484690007' ? 'x-status:2127470300136964424' : key;
+}
+
+function faqEditorialEvidence(article) {
+  const originalLinks = new Set();
+  const renameLinks = new Set();
+  for (const [, heading, body] of article.matchAll(/^##[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/gm)) {
+    if (!/今日焦点|产品与功能|前沿研究|行业展望|开源\s*TOP|社媒精选|值得关注|AI\s*趣闻/i.test(heading)) continue;
+    for (const [, title, text] of body.matchAll(/^###[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^###[ \t]+|(?![\s\S]))/gm)) {
+      for (const { url } of extractDailyMarkdownLinks(title + '\n' + text)) {
+        const key = faqSourceKey(url);
+        originalLinks.add(key);
+        if (isGrokBuildRename(title)) renameLinks.add(key);
+      }
+    }
+  }
+  return { originalLinks, renameLinks };
+}
+
+function publishedFaqSources(publishedUrls, items, originalLinks) {
+  return (items || []).flatMap(item => {
+    const text = String(item);
+    const header = text.split(/^Content(?: Summary)?:[ \t]*/m, 1)[0];
+    const capture = header.match(/^Url:[ \t]*(https?:\/\/\S+)/im)?.[1];
+    const captureKey = faqSourceKey(capture);
+    if (!captureKey) return [];
+    // The feed's explicit Link field can name the original of a captured X repost.
+    const links = [...text.slice(header.length).matchAll(/(?:^|\s)Link:[ \t]+(https:\/\/[^\s<>()]+)/g)];
+    const originalKey = captureKey.startsWith('x-status:') && links.length === 1
+      ? faqSourceKey(links[0][1]) : '';
+    const alias = originalKey.startsWith('x-status:') && originalKey !== captureKey ? originalKey : '';
+    const original = alias && originalLinks.has(alias) && publishedUrls.get(alias);
+    const sourceUrl = original || publishedUrls.get(captureKey);
+    if (!sourceUrl) return [];
+    const title = header.match(/^(?:News Title|Project Name):[ \t]*(.+)$/im)?.[1] ||
+      (/^socialMedia Post by /i.test(header) ? header.match(/^Title:[ \t]*(.+)$/im)?.[1] : '') || '';
+    return [{ sourceUrl, title, text, keys: alias ? [captureKey, alias] : [captureKey], usedOriginal: Boolean(original) }];
+  });
+}
+
+function isGrokBuildRename(text = '') {
+  const change = CURSOR_RENAME.exec(text);
+  return Boolean(change && /^.{0,18}\bGrok Build\b/i.test(text.slice(change.index + change[0].length)));
+}
+
+function isGrokBuildTransitionQuestion(question) {
+  return CURSOR_RENAME.test(question) ||
+    (/\bGrok Build\b/i.test(question) &&
+      /更名|改名|迁移|转过来|重新(?:买|订|开)|(?:旧|原|老).{0,8}(?:套餐|订阅|会员)/.test(question));
+}
+
+function faqQuestionOf(text = '') {
+  const first = text.split(/\r?\n/).slice(1).find(line => line.trim())?.trim();
+  const plain = first && !first.startsWith('#') && !first.startsWith('**') && /[?？]$/u.test(first) ? first : '';
+  return text.match(/^###\s+([^\r\n]+)/m)?.[1] ||
+    text.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1] || plain;
+}
+
+function grokBuildPlanFeatures(html, tier, feature) {
+  const docs = String(html || '').replace(/<!--[^]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  const cards = [...docs.matchAll(/<article(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/article>/gi)]
+    .filter(([, attributes]) => [...attributes.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/g)]
+      .some(([, name, quoted, single, bare]) => name.toLowerCase() === 'id' && (quoted ?? single ?? bare) === 'plan-' + tier));
+  if (cards.length !== 1) return false;
+  const entries = [...cards[0][2].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(match => readableText(match[1]));
+  return entries.includes(feature) && !entries.some(entry => /\b(?:not|unavailable|excludes|without|no)\b.*\bGrok Build\b|\bGrok Build\b.*\b(?:not|unavailable|excluded)\b/i.test(entry));
+}
+
+function renderGrokBuildFaq(sourceUrl, plan, product) {
+  const guide = plan ? '[Grok 官方套餐表](' + GROK_BUILD_PRICING + ')显示免费档也有有限的 Build 请求，用量真不够再比较套餐。' : '';
+  const offer = product ? ' 已确定要用 Plus，再核对[爱窝啦·AI账号店的 Grok Plus 续费](' + product.url + ')的交付说明。续费不是旧订阅迁移。' : '';
+  return '## **❓ 相关问题**\n\n### ' + GROK_BUILD_QUESTION + '\n\n' +
+    '**不用因为更名就重买。** [官方更名公告](' + sourceUrl +
+    ')确认 Cursor 变成 Grok Build，但没有说明旧订阅自动迁移。先用原账号查看订阅状态和用量；' +
+    (guide || '旧套餐权益以账号实际显示为准。') + offer;
 }
 
 function catalogProducts(html, urls) {
@@ -414,10 +504,10 @@ function editorialFaqSourceKey(url) {
   const key = dailyMediaSourceKey(url);
   if (!key) return '';
   const repository = faqRepositoryKey(url);
-  return repository ? `github:${repository}` : key;
+  return repository ? `github:${repository}` : faqHistorySourceKey(faqSourceKey(url));
 }
 
-function restoreSourceOnlyFaq(result, history = []) {
+function restoreSourceOnlyFaq(result, history = [], publishedSources = [], originalMarkdown) {
   if (DAILY_FAQ_SECTION.test(result.markdown)) return result;
   const sections = [...result.markdown.matchAll(/^##[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/gm)];
   const projectBody = sections.find(([, heading]) => /开源\s*TOP\s*项目/i.test(heading))?.[2] || '';
@@ -425,6 +515,11 @@ function restoreSourceOnlyFaq(result, history = []) {
   const projects = [...projectBody.matchAll(/^###[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^###[ \t]+|(?![\s\S]))/gm)]
     .map(([, title, body]) => ({ title, body, project: true }));
   const usedSources = new Set(history.flatMap(item => item.sourceUrls || []).map(editorialFaqSourceKey));
+  for (const { keys } of publishedSources) {
+    if (keys.some(key => usedSources.has(faqHistorySourceKey(key)))) {
+      keys.forEach(key => usedSources.add(faqHistorySourceKey(key)));
+    }
+  }
   const plain = text => text.replace(/[`*_]/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '')
     .replace(/[\t ]+/g, ' ').trim();
 
@@ -449,7 +544,7 @@ function restoreSourceOnlyFaq(result, history = []) {
     if (!sourceKey || usedSources.has(sourceKey) || references.some(ref => editorialFaqSourceKey(ref) !== sourceKey)) continue;
 
     const headline = plain(item.title);
-    if (!headline || headline.length > 72 || /[<>{}\[\]?#！？]|融资|股价|估值|财报|对冲|押注|预测市场/.test(headline)) continue;
+    if (!headline || headline.length > 72 || isGrokBuildRename(headline) || /[<>{}\[\]?#！？]|融资|股价|估值|财报|对冲|押注|预测市场/.test(headline)) continue;
 
     // A TOP answer must come from the sentence with the citation (or the linked headline's prose).
     const cited = '\u0000';
@@ -478,7 +573,7 @@ function restoreSourceOnlyFaq(result, history = []) {
     const answer = `本期提到：${line} 具体范围可查[${label}](${url})，再判断是否适合手头的任务。`;
     const draft = `## **❓ 相关问题**\n\n### ${question}\n\n${answer}`;
     const faq = normalizeStandaloneDailyFaqSection(draft, url, `${item.title}\n${paragraph}`);
-    if (faq) return { ...result, markdown: insertStandaloneDailyFaq(result.markdown, faq), usedSourceFallback: true };
+    if (faq) return { ...result, markdown: insertStandaloneDailyFaq(originalMarkdown ?? result.markdown, faq), usedSourceFallback: true };
   }
   return result;
 }
@@ -489,18 +584,26 @@ export async function ensureDailyFaqProductLinks(markdown, context = {}, { fetch
   const result = { markdown: content, links: [], requests: 0, skipped: [] };
   const section = content.match(DAILY_FAQ_SECTION);
   if (context.delivery) {
-    const { fallback, reason } = context.delivery;
+    const { fallback, reason, sourceOnly, draftRepeated, publishedSources } = context.delivery;
     if (!fallback) {
+      if (sourceOnly) return {
+        ...result, markdown: insertStandaloneDailyFaq(content, sourceOnly), usedSourceFallback: true, skipped: [{ reason }],
+      };
+      const replaceDraft = (why) => restoreSourceOnlyFaq({ ...result,
+        markdown: section ? content.slice(0, section.index) + content.slice(section.index + section[0].length) : content,
+        skipped: [{ reason: why, offerReason: reason }],
+      }, context.recentFaqs, publishedSources, section ? content : undefined);
+      if (section && isGrokBuildTransitionQuestion(faqQuestionOf(section[0]))) {
+        return replaceDraft('grok-build-evidence-unavailable');
+      }
+      if (section && draftRepeated) return replaceDraft('repeated-faq');
       if (section && context.recentFaqs?.length) {
-        const question = section[0].match(/^###\s+([^\r\n]+)/m)?.[1] ||
-          section[0].match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1] || '';
+        const question = faqQuestionOf(section[0]);
         const topic = TOPICS.find(item => matchesDailyFaqTopic(question, item.name))?.name;
-        const used = new Set(context.recentFaqs.flatMap(item => item.sourceUrls || []).map(dailyMediaSourceKey));
+        const used = new Set(context.recentFaqs.flatMap(item => item.sourceUrls || []).map(url => faqHistorySourceKey(faqSourceKey(url))));
         if (isRepeatedDailyFaq(question, topic, context.recentFaqs) ||
-            extractDailyMarkdownLinks(section[0]).some(({ url }) => used.has(dailyMediaSourceKey(url)))) {
-          return restoreSourceOnlyFaq({ ...result,
-            markdown: content.slice(0, section.index) + content.slice(section.index + section[0].length),
-            skipped: [{ reason: 'repeated-faq', offerReason: reason }] }, context.recentFaqs);
+            extractDailyMarkdownLinks(section[0]).some(({ url }) => used.has(faqHistorySourceKey(faqSourceKey(url))))) {
+          return replaceDraft('repeated-faq');
         }
       }
       const recoverySource = section && publishedGeminiRecoverySource(content, section[0], context.sourceItems);
@@ -508,12 +611,10 @@ export async function ensureDailyFaqProductLinks(markdown, context = {}, { fetch
         if (recoverySource && !isRepeatedDailyFaq(GEMINI_ACCOUNT_QUESTION, 'Gemini', context.recentFaqs)) {
           return { ...result, markdown: insertStandaloneDailyFaq(content, renderGeminiAccountRecoveryFaq(recoverySource)), skipped: [{ reason }] };
         }
-        return restoreSourceOnlyFaq({ ...result,
-          markdown: content.slice(0, section.index) + content.slice(section.index + section[0].length),
-          skipped: [{ reason }] }, context.recentFaqs);
+        return replaceDraft(reason);
       }
       const safe = await ensureDailyFaqProductLinks(content, { ...context, delivery: null, faqHistoryUnavailable: true }, { fetchImpl, timeoutMs });
-      return restoreSourceOnlyFaq({ ...safe, markdown: finalizeDailyShopFaq(safe.markdown), skipped: [{ reason }] }, context.recentFaqs);
+      return restoreSourceOnlyFaq({ ...safe, markdown: finalizeDailyShopFaq(safe.markdown), skipped: [{ reason }] }, context.recentFaqs, publishedSources);
     }
     const { product, topic, sourceUrl } = context.scene;
     const links = extractDailyMarkdownLinks(section?.[0] || '');
@@ -756,48 +857,93 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     ...context, catalogUrl: context.catalogUrl || CATALOG_URL,
     topics: [...new Set([...(context.topics || []), ...namedTopics])],
   };
-  const withoutOffer = (reason) => verifyDelivery ? { ...context, delivery: { reason } } : context;
-  if (context.faqHistoryUnavailable) return withoutOffer('published-faq-history-unavailable');
-  if (!context.catalogUrl || !context.topics?.length) return withoutOffer('verified-catalog-unavailable');
   const draft = String(markdown || '');
   const originalFaq = draft.match(DAILY_FAQ_SECTION)?.[0];
-  const faqQuestion = originalFaq?.match(/^###\s+([^\r\n]+)/m)?.[1] ||
-    originalFaq?.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1] || '';
-  const faqSources = new Set(extractDailyMarkdownLinks(originalFaq || '').map(({ url }) => dailyMediaSourceKey(url)));
+  const faqQuestion = faqQuestionOf(originalFaq);
+  const faqSources = new Set(extractDailyMarkdownLinks(originalFaq || '').map(({ url }) => faqSourceKey(url)));
   const article = draft.replace(DAILY_FAQ_SECTION, '');
-  const publishedUrls = new Map(extractDailyMarkdownLinks(article).map(link => [dailyMediaSourceKey(link.url), link.url]));
-  const candidates = (selectedItems || []).flatMap((item) => {
-    const text = String(item);
-    const sourceUrl = text.match(/^Url:\s*(https?:\/\/\S+)/im)?.[1];
-    const url = publishedUrls.get(dailyMediaSourceKey(sourceUrl));
-    if (!url) return [];
+  const publishedUrls = new Map(extractDailyMarkdownLinks(article).map(link => [faqSourceKey(link.url), link.url]).filter(([key]) => key));
+  const { originalLinks, renameLinks } = faqEditorialEvidence(article);
+  const publishedSources = publishedFaqSources(publishedUrls, selectedItems, originalLinks);
+  const recent = context.recentFaqs || [];
+  const usedSources = new Set(recent.flatMap(item => item.sourceUrls || []).map(url => faqHistorySourceKey(faqSourceKey(url))).filter(Boolean));
+  const isUsed = evidence => evidence.keys.some(key => usedSources.has(faqHistorySourceKey(key)));
+  const cited = evidence => evidence.keys.some(key => faqSources.has(key));
+  const renameDraft = isGrokBuildTransitionQuestion(faqQuestion);
+  const selection = {
+    listedProducts: context.products?.length || 0, sitemapProducts: context.productUrls?.length || 0,
+    directSources: publishedSources.filter(evidence => !evidence.usedOriginal).length,
+    originalSources: publishedSources.filter(evidence => evidence.usedOriginal).length,
+    duplicateSources: publishedSources.filter(isUsed).length,
+    matchedSources: 0, shortlistedOffers: 0,
+  };
+  const withoutOffer = (reason, extra = {}) => verifyDelivery ? { ...context, delivery: {
+    reason, selection, publishedSources,
+    draftRepeated: [...faqSources].some(key => usedSources.has(faqHistorySourceKey(key))) || publishedSources.some(evidence => cited(evidence) && isUsed(evidence)),
+    ...extra,
+  } } : context;
+
+  const renameSource = verifyDelivery && publishedSources.find((evidence) =>
+    !isUsed(evidence) && isGrokBuildRename(evidence.title) &&
+    renameLinks.has(faqSourceKey(evidence.sourceUrl)) &&
+    /^https:\/\/(?:x|twitter)\.com\/build\/status\/\d+(?:[?#]|$)/i.test(evidence.sourceUrl) &&
+    (!originalFaq || renameDraft) && !isRepeatedDailyFaq(GROK_BUILD_QUESTION, 'Grok', recent));
+  if (renameSource) {
+    const [about, plans] = await Promise.all([GROK_BUILD_HOME, GROK_BUILD_PRICING]
+      .map(url => fetchText(fetchImpl, url, timeoutMs).catch(() => '')));
+    if (/\bCursor is now Grok Build\b/i.test(readableText(about))) {
+      selection.matchedSources = 1;
+      const free = grokBuildPlanFeatures(plans, 'free', 'Limited Grok Build agent requests');
+      const supportsPlus = grokBuildPlanFeatures(plans, 'plus', 'Grok Build');
+      let product = null;
+      if (!context.faqHistoryUnavailable && (context.catalogVerified || context.catalogUrl === CATALOG_URL) && supportsPlus) {
+        const freshProduct = context.products?.find(({ url, name }) => context.productUrls?.includes(url) &&
+          GROK_BUILD_RENEWAL.test(name) && !recent.some(item => item.productUrls?.includes(url)));
+        if (freshProduct) {
+          selection.shortlistedOffers = 1;
+          const verified = await verifyAvailableShopProduct(freshProduct, TOPICS.find(topic => topic.name === 'Grok'),
+            'Grok Build 续费', fetchImpl, timeoutMs);
+          if (verified && GROK_BUILD_RENEWAL.test(verified.name)) product = verified;
+        }
+      }
+      const copy = renderGrokBuildFaq(renameSource.sourceUrl, free, product);
+      const checkedOffers = selection.shortlistedOffers;
+      if (!product) return withoutOffer('grok-build-no-verified-offer', { sourceOnly: copy, checkedOffers });
+      return { ...context, scene: { topic: 'Grok', product, sourceUrl: renameSource.sourceUrl, useVerifiedCopy: true },
+        delivery: { fallback: copy, selection, checkedOffers } };
+    }
+  }
+
+  if (context.faqHistoryUnavailable) return withoutOffer('published-faq-history-unavailable');
+  if (!context.catalogUrl || !context.topics?.length) return withoutOffer('verified-catalog-unavailable');
+  const candidates = publishedSources.flatMap((evidence) => {
+    const { title, text, sourceUrl } = evidence;
     const visible = text.replace(/^Url:.*$/gmi, '');
-    const title = visible.match(/^(?:News Title|Project Name):\s*(.+)$/im)?.[1] || '';
     const googleRecovery = verifyDelivery && isGeminiAccountRecovery(title);
-    const exactFaq = topic => faqSources.has(dailyMediaSourceKey(url)) && matchesDailyFaqTopic(faqQuestion, topic.name);
+    const exactFaq = topic => cited(evidence) && matchesDailyFaqTopic(faqQuestion, topic.name);
     return TOPICS.filter((topic) => context.topics.includes(topic.name) && topic.pattern.test(visible) &&
       (!verifyDelivery || (title && !/IPO|融资|市值|估值|股价|黑洞|论文|诉讼|财报|裁员|收购|泄露|传闻/i.test(title) &&
         !(topic.name === 'Gemini' && isAccountSuspension(title) && !googleRecovery) &&
+        !(/^(?:Grok|Cursor)$/.test(topic.name) && isGrokBuildRename(title)) &&
         (topic.pattern.test(title) || /^Project Name:/im.test(text)))))
       .map((topic) => {
         const faqMatch = exactFaq(topic);
         const accountRecovery = topic.name === 'Gemini' && googleRecovery;
-        return { topic: topic.name, sourceUrl: url, sourceText: text, faqMatch,
+        return { topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch,
           useText: accountRecovery ? 'Gemini 续费' : faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
           accountRecovery,
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
           flow: verifyDelivery && topic.name === 'Gemini' && /\bGoogle Flow\b/i.test(visible) && ANTIGRAVITY.test(positiveUseText(visible)),
-          score: (faqMatch ? 70 : faqSources.has(dailyMediaSourceKey(url)) ? 50 : 0) + (/^(?:ChatGPT|Codex)$/.test(topic.name) ? 20 : 0) +
+          score: (faqMatch ? 70 : cited(evidence) ? 50 : 0) + (/^(?:ChatGPT|Codex)$/.test(topic.name) ? 20 : 0) +
             (/skill|技能|工作流|编程|写代码/i.test(visible) ? 10 : 0) -
             (/登录|登入|OAuth|打不开|无法访问|封号/i.test(visible) ? 30 : 0),
         };
       });
   });
-  const recent = context.recentFaqs || [];
-  const fresh = candidates.filter((candidate) => !recent.some((item) =>
-    item.sourceUrls?.some(url => dailyMediaSourceKey(url) === dailyMediaSourceKey(candidate.sourceUrl)) ||
+  const fresh = candidates.filter((candidate) => !isUsed({ keys: candidate.sourceKeys }) && !recent.some((item) =>
     (item.topic?.toLowerCase() === candidate.topic.toLowerCase() && item.theme &&
       item.theme === getDailyFaqTheme(candidate.useText)))).sort((a, b) => b.score - a.score);
+  selection.matchedSources = fresh.length;
   if (!fresh.length) return withoutOffer('no-fresh-published-source');
   const offersFor = (candidate) => {
     const rule = TOPICS.find(topic => topic.name === candidate.topic);
@@ -849,14 +995,13 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     return { ...context, scene: await verifyScene({ ...candidate, product: offers[0] }) };
   }
   const picks = [];
-  const usedSources = new Set();
+  const shortlistedSources = new Set();
   const usedOffers = new Set();
   for (const { candidate, offers } of ranked) {
-    const key = dailyMediaSourceKey(candidate.sourceUrl);
     const product = offers.find(offer => !usedOffers.has(offer.url));
-    if (!product || usedSources.has(key)) continue;
+    if (!product || candidate.sourceKeys.some(key => shortlistedSources.has(key))) continue;
     picks.push({ ...candidate, product });
-    usedSources.add(key);
+    candidate.sourceKeys.forEach(key => shortlistedSources.add(key));
     usedOffers.add(product.url);
     if (picks.length === 1 && candidate.faqMatch) {
       const alternate = offers.find(offer => !usedOffers.has(offer.url));
@@ -889,9 +1034,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     if (isRepeatedDailyFaq(question, scene.topic, recent)) return null;
     return { ...context, scene, delivery: { fallback } };
   }
-  const selection = { listedProducts: context.products?.length || 0, sitemapProducts: context.productUrls?.length || 0,
-    matchedSources: fresh.length, shortlistedOffers: picks.length };
-  if (!picks.length) return { ...context, delivery: { reason: 'no-matching-unused-product', selection } };
+  selection.shortlistedOffers = picks.length;
+  if (!picks.length) return withoutOffer('no-matching-unused-product');
   const completed = await check(picks[0]) || (await Promise.all(picks.slice(1).map(check))).find(Boolean) ||
     withoutOffer('no-candidate-passed-offer-checks');
   return { ...completed, delivery: { ...completed.delivery, checkedOffers, selection } };

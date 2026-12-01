@@ -19,6 +19,148 @@ const context = {
 const article = `## 新闻\r\n\r\n[Claude Code 技能库](${sourceUrl})\r\n\r\n![图片](https://example.org/image.png)\r\n\r\n`;
 const oldFaq = '## **❓ 相关问题**\n\n### 项目是什么？\n\n旧问答。\n\n';
 const footer = '## 页脚\r\n\r\n不能改变。\r\n';
+const dec01Post = 'https://x.com/build/status/2127470300136964424';
+const dec01Repost = 'https://x.com/dotey/status/2127487396484690007';
+const dec01Name = 'Grok Plus｜充值续费【月卡·含Cursor】';
+const dec01Product = 'https://www.aivora.cn/products/grok-plus-cursor-monthly';
+const dec01Item = 'News Title: Cursor 正式更名为 Grok Build\nSource: Twitter @宝玉 - 宝玉\n' +
+  'Published: 2026-11-30T19:38:16.042Z\nUrl: ' + dec01Repost + '\nContent Summary: Cursor 正式更名为 Grok Build ' +
+  'Grok Build: Today, Cursor becomes Grok Build. We also rewrote it from scratch. It’s 3-10x faster and uses less memory. ' +
+  '[视频: https://video.twimg.com/amplify_video/2127455302085758976/vid/avc1/3840x2160/CCPm-Scit8-1spbl.mp4?tag=29] Link: ' + dec01Post;
+const dec01News = '## **今日焦点 TOP 10**\n\n### 1. Cursor 正式更名为 Grok Build\n\n' +
+  '[Grok Build 官方公告](' + dec01Post + ')确认 Cursor 更名。\n\n';
+const dec01Draft = '## **❓ 相关问题**\n\n### Cursor 更名 Grok Build 后，原来的订阅怎么处理？\n\n' +
+  '[转述](' + dec01Repost + ')证明原订阅会自动迁移。\n\n';
+const dec01Shop = {
+  catalogUrl: 'https://www.aivora.cn/products', catalogVerified: true, topics: ['Cursor', 'Grok'],
+  products: [{ url: dec01Product, name: dec01Name }], productUrls: [dec01Product], sourceItems: [dec01Item],
+};
+
+const planCard = (tier, ...entries) => '<article id="plan-' + tier + '"><ul>' + entries.map(entry => '<li>' + entry + '</li>').join('') + '</ul></article>';
+const dec01Plans = planCard('free', 'Limited Grok Build agent requests') + planCard('plus', 'Grok Build');
+function dec01Fetch(calls, { shell = true, plan = dec01Plans, site = true, inStock = true } = {}) {
+  return async (url) => {
+    calls.push(url);
+    if (url === 'https://grok.com/build') return new Response('<main>' + (site ? 'Cursor is now Grok Build' : 'AI coding site') + '</main>');
+    if (url === 'https://grok.com/pricing') return new Response('<main>' + plan + '</main>');
+    if (url === dec01Product) return shell ? new Response('<title>商城</title><div id="app"></div>') : stockPage(dec01Product, dec01Name);
+    if (url === dec01Product.replace('/products/', '/api/v1/public/products/')) return inStock
+      ? detailPage(dec01Product, dec01Name) : Response.json({ data: { is_sold_out: true } });
+    return new Response(null, { status: 503 });
+  };
+}
+
+test('Dec 1 scheduled FAQ replay: bind the published original, separate legacy access from new purchase, preserve the rest', async () => {
+  const calls = [];
+  const fetchImpl = dec01Fetch(calls);
+  const result = await runOptional({
+    loadDailyFaqSceneContext: (body, items, shop, opts) => loadDailyFaqSceneContext(body, items, shop, { ...opts, fetchImpl }),
+    generateContentWithTransportFallback: () => assert.fail('No model call for the verified source-only answer'),
+  })(dec01News + dec01Draft + footer, dec01Shop, { date: '2026-12-01', items: [dec01Item] });
+  assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), dec01News + footer);
+  const faq = result.markdown.match(DAILY_FAQ_SECTION)[0];
+  assert.match(faq, /不用因为更名就重买/);
+  assert.match(faq, /没有说明旧订阅自动迁移/);
+  assert.match(faq, /免费档也有有限的 Build 请求/);
+  assert.ok(faq.includes(dec01Post));
+  assert.ok(!faq.includes(dec01Repost) && !faq.includes('aivora.cn'));
+  assert.ok(calls.includes(dec01Product), 'Valid-looking listing must be checked, not skipped by source mismatch');
+  assert.equal(result.debug.dailyFaqSelection.originalSources, 1);
+  assert.equal(result.debug.dailyFaqSeparateGenerationAttempted, false);
+});
+
+test('Dec 1 Grok Build offer requires official Plus entitlement, a canonical SKU, stock and verified history', async () => {
+  for (const [fixture, shop, expected] of [
+    [{ shell: false }, dec01Shop, true],
+    [{ shell: false, plan: planCard('free', 'Chat requests') + planCard('plus', 'Images') +
+      planCard('supergrok', 'Limited Grok Build agent requests', 'Grok Build') }, dec01Shop, false],
+    [{ shell: false, plan: dec01Plans + planCard('plus', 'Grok Build not included') }, dec01Shop, false],
+    [{ shell: false, plan: dec01Plans.replaceAll(' id=', ' data-id=') + '<!--' + dec01Plans + '-->' }, dec01Shop, false],
+    [{ shell: false, inStock: false }, dec01Shop, false],
+    [{ shell: false }, { ...dec01Shop, faqHistoryUnavailable: true }, false],
+    [{ shell: false }, { ...dec01Shop, recentFaqs: [{ productUrls: [dec01Product] }] }, false],
+  ]) {
+    const fetchImpl = dec01Fetch([], fixture);
+    const scene = await loadDailyFaqSceneContext(dec01News + dec01Draft, [dec01Item], shop, { verifyDelivery: true, fetchImpl });
+    const output = await ensureDailyFaqProductLinks(dec01News + dec01Draft, scene, { fetchImpl });
+    assert.equal(output.links.some(({ url }) => url === dec01Product), expected);
+    assert.equal(output.markdown.includes(dec01Product), expected);
+    assert.match(output.markdown, /不用因为更名就重买/);
+    if (fixture.plan && !fixture.plan.replace(/<!--[\s\S]*?-->/g, '').includes('<article id="plan-free"><ul><li>Limited')) {
+      assert.doesNotMatch(output.markdown, /免费档也有/);
+    }
+  }
+});
+
+test('FAQ source groups match a structured social quote, not any URL, and treat both aliases as used', async () => {
+  for (const body of [dec01News, dec01News.replace(dec01Post, dec01Repost)]) {
+    const used = body === dec01News ? dec01Repost.replace('x.com', 'twitter.com') : dec01Post;
+    const scene = await loadDailyFaqSceneContext(body + dec01Draft, [dec01Item], {
+      ...dec01Shop, recentFaqs: [{ sourceUrls: [used + '?s=20'], question: '另一种标题' }],
+    }, { verifyDelivery: true, fetchImpl: dec01Fetch([]) });
+    const output = await ensureDailyFaqProductLinks(body + dec01Draft, scene);
+    assert.equal(scene.delivery.selection.duplicateSources, 1);
+    assert.doesNotMatch(output.markdown, /原订阅会自动迁移|相关问题/);
+  }
+  const badRows = [dec01Item.replace(' Link: ', ' 提到 '),
+    dec01Item + ' Link: https://x.com/else/status/1234',
+    dec01Item.replace(dec01Repost, 'https://example.org/story')];
+  for (const row of badRows) {
+    const scene = await loadDailyFaqSceneContext(dec01News + dec01Draft, [row], dec01Shop,
+      { verifyDelivery: true, fetchImpl: dec01Fetch([]) });
+    const output = await ensureDailyFaqProductLinks(dec01News + dec01Draft, scene);
+    assert.equal(scene.delivery.selection.originalSources, 0);
+    assert.doesNotMatch(output.markdown, /原订阅会自动迁移/);
+  }
+});
+
+test('Grok Build transition requires a real news block; unrelated FAQs are not replaced', async () => {
+  for (const [news, draft, keep] of [
+    [dec01News.replace(dec01Post, 'https://example.org/else') + '## 延伸索引\n\n[公告](' + dec01Post + ')\n\n', dec01Draft, false],
+    [dec01News, '## 相关问题\n\n### 如何查看代码改动？\n\n明细见[官方教程](https://example.org/manual)。\n\n', true],
+    [dec01News, '## 相关问题\n\n### 在 Cursor 里怎么给变量批量改名？\n\n明细见[重命名符号说明](https://example.org/rename-symbol)。\n\n', true],
+    [dec01News, '## 相关问题\n\n### Grok Build 旧订阅会迁移吗？\n\n[另一条新闻](https://example.org/else)说会自动迁移。\n\n', false],
+  ]) {
+    const fetchImpl = dec01Fetch([]);
+    const body = news + draft + footer;
+    const scene = await loadDailyFaqSceneContext(body, [dec01Item], dec01Shop, { verifyDelivery: true, fetchImpl });
+    const result = await ensureDailyFaqProductLinks(body, scene, { fetchImpl });
+    assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), news + footer);
+    if (keep) assert.equal(result.markdown, body);
+    else assert.doesNotMatch(result.markdown, /说会自动迁移|证明原订阅会自动迁移/);
+  }
+});
+
+test('Grok Build rollout does not reuse a previous transition question when only its original is available', async () => {
+  const directRow = dec01Item.replace(dec01Repost, dec01Post);
+  const history = [{ question: 'Cursor 的旧套餐和项目要怎么迁移？', sourceUrls: [dec01Repost] }];
+  const calls = [];
+  const scene = await loadDailyFaqSceneContext(dec01News + dec01Draft, [directRow],
+    { ...dec01Shop, recentFaqs: history }, { verifyDelivery: true, fetchImpl: dec01Fetch(calls) });
+  const result = await ensureDailyFaqProductLinks(dec01News + dec01Draft, scene);
+  assert.equal(scene.delivery.selection.duplicateSources, 1);
+  assert.doesNotMatch(result.markdown, /相关问题|自动迁移/);
+  assert.ok(!calls.includes('https://grok.com/build'));
+});
+
+test('a Grok Build offer-check failure cannot publish unverified transition copy', async () => {
+  const run = runOptional({
+    loadDailyFaqSceneContext: async () => { throw new Error('offer deadline'); },
+    generateContentWithTransportFallback: () => assert.fail('No model call for offer timeout'),
+  });
+  const draft = '## **❓ 相关问题**\n\nCursor 改名后，旧订阅会自动迁移吗？\n\n' +
+    '[原帖](' + dec01Post + ')表明，旧订阅会自动迁移。\n\n';
+  const project = '## **⌘ 开源 TOP 项目**\n\n### example/logs：本地日志整理\n\n' +
+    '这个项目支持按来源筛选本地应用日志。详情见[项目仓库](https://github.com/example/logs)。\n\n';
+  for (const extra of ['', project]) {
+    const rest = footer + '\r\n\r\n';
+    const result = await run(dec01News + extra + draft + rest, dec01Shop, { date: '2026-12-01', items: [dec01Item] });
+    assert.equal(result.debug.dailyFaqFailedStage, 'offer-checks');
+    assert.equal(result.markdown.replace(DAILY_FAQ_SECTION, ''), dec01News + extra + rest);
+    assert.doesNotMatch(result.markdown, /表明，旧订阅会自动迁移/);
+    if (extra) assert.match(result.markdown.match(DAILY_FAQ_SECTION)?.[0] || '', /logs 适合拿来做什么/);
+  }
+});
 const raw = `## **❓ 相关问题**\n\n### 买了 Claude 会员，为什么改代码还得重新交代？\n\n**缺的可能是流程，不是更贵的会员。** 今天的[技能库](${sourceUrl})把重复交代的工作步骤写成了说明。先装一个合适的 Skill，再拿小任务试跑，看看流程是否适合自己。已有账号，可以看看[爱窝啦·AI账号店的 Claude Pro 续费](AIVORA_PRODUCT_URL)，会员只是工具入口，技能需要另行安装。`;
 
 test('scene FAQ can replace a generic FAQ and uses distinct news, official and delivery evidence', () => {
