@@ -26,7 +26,7 @@ import {
 import { assembleDailySummaryMarkdown } from '../dailyMarkdownAssembly.js';
 import { finalizeDailyShopFaq, formatDailyShopPromptContext, loadDailyShopContext, loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../dailyShopFaq.js';
 import { ensureDailyNewsEmoji } from '../dailyNewsEmoji.js';
-import { normalizeDailyPagesVideos, notifyDailyPages } from '../dailyPagesNotification.js';
+import { normalizeDailyPagesMarkdown, notifyDailyPages } from '../dailyPagesNotification.js';
 import {
     buildStandaloneDailyFaqPromptInput,
     insertStandaloneDailyFaq,
@@ -3094,7 +3094,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         debugInfo.dailyWouldPublish = true;
         debugInfo.dailyPublished = false;
         debugInfo.dailyPreviewSummary = outputOfCall3;
-        debugInfo.dailyPreviewMarkdown = dailySummaryMarkdownContent;
+        debugInfo.dailyPreviewMarkdown = normalizeDailyPagesMarkdown(dailySummaryMarkdownContent);
         console.log(`[Scheduled][Daily] Dry-run completed successfully for ${dateStr}; skipping GitHub publish.`);
         return debugInfo;
     }
@@ -3128,7 +3128,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     } catch (error) {
         console.warn(`[Scheduled][Daily] Telegram image archive skipped: ${error.message}`);
     }
-    publicationMarkdown = normalizeDailyPagesVideos(publicationMarkdown);
+    publicationMarkdown = normalizeDailyPagesMarkdown(publicationMarkdown);
     await commitDailyOutputs(env, dateStr, publicationMarkdown);
     // The cron backup passes a resolved date, not a manual date override.
     if (!specifiedDate || event?.cron) {

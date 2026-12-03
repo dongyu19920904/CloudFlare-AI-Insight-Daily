@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { normalizeDailyPagesVideos, notifyDailyPages } from '../src/dailyPagesNotification.js';
+import * as pages from '../src/dailyPagesNotification.js';
 import { convertPlaceholdersToMarkdownImages } from '../src/helpers.js';
 import { resolveScheduledModeFromEvent } from '../src/scheduleRouting.js';
 
@@ -10,6 +10,7 @@ const approved = {
   GITHUB_REPO_OWNER: 'dongyu19920904', GITHUB_REPO_NAME: 'Hextra-AI-Insight-Daily',
   GITHUB_BRANCH: 'main', GITHUB_TOKEN: 'fixture',
 };
+const { normalizeDailyPagesVideos, notifyDailyPages } = pages;
 
 test('sends a single publication notification to the configured AI Daily frontend', async () => {
   let called = 0;
@@ -57,7 +58,7 @@ const date = '2026-11-28';
 const groupedCron = '0,12,20,50 1 * * *';
 const cron = minute => ({ cron: groupedCron, scheduledTime: Date.parse(`${date}T01:${minute}:12Z`) });
 
-function publicationFixture({ healthy = false, failedWrite = false } = {}) {
+function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fixture daily', expected = draft } = {}) {
   const schedule = readFileSync(new URL('../src/handlers/scheduled.js', import.meta.url), 'utf8');
   // Exercise the actual router, backup and publish tail without a model, network or Git write.
   const backup = schedule.slice(schedule.indexOf('async function handleScheduledDailyBackup('),
@@ -80,12 +81,12 @@ function publicationFixture({ healthy = false, failedWrite = false } = {}) {
     reportScheduledProgress: async () => {},
     checkScheduledOutputHealth: async () => ({ healthy }),
     buildSkippedScheduledResult: (_date, _mode, skipReason) => ({ skipReason }),
-    dailySummaryMarkdownContent: 'Fixture daily', outputOfCall3: 'Fixture summary',
+    dailySummaryMarkdownContent: draft, outputOfCall3: 'Fixture summary',
     archiveDailyTelegramImages: async () => ({ archivedCount: 0 }),
     telegramImageCandidates: [], allUnifiedData: {}, extractTelegramDailyImageCandidate: () => null,
-    normalizeDailyPagesVideos,
+    normalizeDailyPagesMarkdown: pages.normalizeDailyPagesMarkdown,
     commitDailyOutputs: async (_env, day, markdown) => {
-      assert.equal(markdown, 'Fixture daily');
+      assert.equal(markdown, expected);
       if (failedWrite) throw new Error('Fixture homepage write failed');
       actions.push(`write:${day}`);
     },
@@ -141,5 +142,51 @@ test('legacy HTTP videos emitted by the Worker become links before the Pages imp
   assert.match(safe, /<video controls[^>]* src="https:\/\/media\.example\.test\/new\.mp4"><\/video>/);
   assert.doesNotMatch(safe, /src="http:\/\/|user:password/);
   const schedule = readFileSync(new URL('../src/handlers/scheduled.js', import.meta.url), 'utf8');
-  assert.match(schedule, /normalizeDailyPagesVideos\(publicationMarkdown\);\s+await commitDailyOutputs\(env, dateStr, publicationMarkdown\)/);
+  assert.match(schedule, /normalizeDailyPagesMarkdown\(publicationMarkdown\);\s+await commitDailyOutputs\(env, dateStr, publicationMarkdown\)/);
+});
+
+const tick = String.fromCharCode(96);
+const dec03Draft = 'VideoCaptioner (' + tick + '<br>' + tick + ' inline subtitle split).\n\n## FAQ\n\nThe other sections stay.';
+const dec03Expected = dec03Draft.replace(tick + '<br>' + tick, '&lt;br&gt;');
+
+test('Dec 3 cron and preview give Pages the same visible inline tag rather than raw markup', async () => {
+  for (const minute of ['00', '12']) {
+    const fixture = publicationFixture({ draft: dec03Draft, expected: dec03Expected });
+    const preview = await fixture.scheduled(cron(minute), { dryRun: true });
+    assert.equal(preview.dailyPreviewMarkdown, dec03Expected);
+    assert.deepEqual(fixture.actions, []);
+    await fixture.scheduled(cron(minute));
+    assert.deepEqual(fixture.actions, [`write:${date}`, `notify:${date}`]);
+  }
+});
+
+test('literal tag normalization keeps line endings and ordinary code, and is idempotent', () => {
+  const single = tick + '<br>' + tick;
+  const double = tick.repeat(2) + '<BR/>' + tick.repeat(2);
+  const plain = tick + 'const x = 1' + tick;
+  const original = [single + ' ' + single, double, plain, '[Read](https://example.org/)'].join('\r\n\r\n');
+  const result = pages.normalizeDailyPagesMarkdown(original);
+  assert.equal(result, ['&lt;br&gt; &lt;br&gt;', '&lt;BR/&gt;', plain, '[Read](https://example.org/)'].join('\r\n\r\n'));
+  assert.equal(pages.normalizeDailyPagesMarkdown(result), result);
+});
+
+test('Pages normalization does not mistake escaped backticks, code blocks, or raw markup for prose', () => {
+  const single = tick + '<br>' + tick;
+  const fence = [tick.repeat(3), single, tick.repeat(3)].join('\n');
+  const escaped = '\\' + single;
+  const incomplete = tick + '<br>';
+  const raw = '<br>\n\n{{< notice >}}';
+  const references = '[demo]: https://example.org/ "' + single + '"\n\n[demo]';
+  const overlapping = 'Demo \\' + single + '<br>' + tick + ' end.';
+  const shortcut = '[' + tick + '<BR>' + tick + ']\n\n[' + single + ']: https://example.org/';
+  const inlineLink = '[' + single + '](https://example.org/)';
+  const shortcode = '{{< notice text="' + single + '" >}}';
+  for (const unchanged of [fence, escaped, incomplete, raw, references, overlapping, shortcut, inlineLink,
+    shortcode, '    ' + single, fence + '\n\n' + single]) {
+    assert.equal(pages.normalizeDailyPagesMarkdown(unchanged), unchanged);
+  }
+  const multiline = [tick, '<br>', tick];
+  const mixed = multiline.join('\r\n') + '\r\n\r\n' +
+    [tick.repeat(3), ...multiline, tick.repeat(3), '', ''].join('\n');
+  assert.equal(pages.normalizeDailyPagesMarkdown(mixed + tick + '<hr>' + tick), mixed + '&lt;hr&gt;');
 });

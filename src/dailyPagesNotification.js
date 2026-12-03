@@ -1,6 +1,9 @@
+import { marked } from './marked.esm.js';
+
 const FRONTEND_REPO = 'dongyu19920904/Hextra-AI-Insight-Daily';
 const DISPATCH_TYPE = 'ai-daily-report-ready';
 const WORKER_VIDEO = /<video controls preload="metadata" playsinline style="max-width:100%; height:auto;" src="([^"<>\s\\]+)"><\/video>/g;
+const LITERAL_TAG = /^<\/?[A-Za-z][\w:-]*(?:[ \t]*\/)?>$/;
 
 export function normalizeDailyPagesVideos(markdown) {
   return markdown.replace(WORKER_VIDEO, (tag, source) => {
@@ -12,6 +15,31 @@ export function normalizeDailyPagesVideos(markdown) {
     } catch { /* An invalid URL is neither a video nor a link. */ }
     return '';
   });
+}
+
+export function normalizeDailyPagesMarkdown(markdown) {
+  let result = normalizeDailyPagesVideos(markdown);
+  if (!/`[ \t]*<\/?[A-Za-z]/.test(result) || /\{\{[<%]/.test(result)) return result;
+
+  const literals = new Map();
+  const linkTokens = new WeakSet();
+  marked.walkTokens(marked.lexer(result), (token) => {
+    if (token.type === 'link' || token.type === 'image') {
+      marked.walkTokens(token.tokens || [], (child) => { linkTokens.add(child); });
+    }
+    if (token.type !== 'codespan' || linkTokens.has(token) || /[\r\n]/.test(token.raw) || !LITERAL_TAG.test(token.text)) return;
+    const match = literals.get(token.raw) || { text: token.text, count: 0 };
+    match.count++;
+    literals.set(token.raw, match);
+  });
+  for (const [raw, { text, count }] of [...literals].sort(([a], [b]) => b.length - a.length)) {
+    // Do not rewrite matching text in a fence, link definition or escaped context.
+    let hits = 0;
+    let index = -1;
+    while ((index = result.indexOf(raw, index + 1)) >= 0) hits++;
+    if (hits === count) result = result.replaceAll(raw, text.replace('<', '&lt;').replace('>', '&gt;'));
+  }
+  return result;
 }
 
 export async function notifyDailyPages(env, date, fetchImpl = fetch) {
