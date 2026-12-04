@@ -23,6 +23,13 @@ const ACCOUNT_WORD = /账号|帐号|账户|\baccounts?\b/i;
 const SUSPENSION_WORD = /停用|暂停|被封|封禁|封号|冻结|\b(?:banned|disabled|suspended)\b/i;
 const MAX_OFFER_CHECKS = 3;
 const ANTIGRAVITY = /antigravity|反重力/i;
+const MINIMAX_MODEL_FORM = 'M\\d+(?:\\.\\d+)?(?:[ -]+(?:Flash|Pro|Turbo|Highspeed|Lite|Ultra|Plus|Max)){0,3}';
+const MINIMAX_HEAD_MODEL = new RegExp('\\bMiniMax[ -]+(' + MINIMAX_MODEL_FORM +
+  ')(?=\\s*(?:在|登顶|登上|拿下|夺得|发布|推出|开源|获得|评测|登榜|以|$))', 'i');
+const MINIMAX_PRIOR_MODEL = new RegExp('(?:相比|相较于?|较|与|对比)\\s*(?:上一(?:代|版)|前一(?:代|版))\\s*(?:MiniMax[ -]+)?(' +
+  MINIMAX_MODEL_FORM + ')(?=\\s*(?:[，,（(:：]|的|$))', 'i');
+const MINIMAX_FEED_PRIOR = new RegExp('相较于?\\s*MiniMax[ -]+(' + MINIMAX_MODEL_FORM +
+  ')\\s*[（(][^）)]{1,36}[）)]的上一(?:版本|代)', 'i');
 const DICTATION_RENEWAL_PATH = /^https:\/\/www\.aivora\.cn\/products\/chatgpt-plus-[a-z0-9-]*renewal[a-z0-9-]*$/i;
 const TOPICS = [
   { name: 'ChatGPT', pattern: /chatgpt/i, slug: /chatgpt/i },
@@ -65,20 +72,80 @@ function faqHistorySourceKey(key) {
   return key === 'x-status:2127487396484690007' ? 'x-status:2127470300136964424' : key;
 }
 
+function miniMaxModelName(value) {
+  return (value || '').toUpperCase().replace(/[- ]+/g, ' ').replace(/ [A-Z]+/g, match =>
+    match.slice(0, 2) + match.slice(2).toLowerCase());
+}
+
+function miniMaxModelsIn(text) {
+  return [...text.matchAll(new RegExp('\\b(' + MINIMAX_MODEL_FORM + ')(?![\\w.-])', 'gi'))]
+    .map(match => miniMaxModelName(match[1]));
+}
+
+function miniMaxModelList(text) {
+  const exact = new RegExp('^' + MINIMAX_MODEL_FORM + '$', 'i');
+  const models = text.split('/').map(model => model.trim());
+  return models.every(model => exact.test(model)) ? models.map(miniMaxModelName) : [];
+}
+
+function miniMaxCodingModels(name) {
+  return miniMaxModelList(name.match(/^MiniMax\s+([^|｜]+)[|｜]\s*Coding\s+Plan\s+中转$/i)?.[1] || '');
+}
+
+function confirmsMiniMaxCodingModels(description, name) {
+  const [first, ...rest] = readableText(description).split(/[。！？；;，,]/u);
+  const listed = miniMaxCodingModels(name);
+  const supported = miniMaxModelList(first.match(/^支持\s*(.+)$/)?.[1] || '');
+  // Beyond the explicit model list, only neutral storefront boilerplate is evidence-safe.
+  return listed.length > 0 && listed.length === supported.length && listed.every(model => supported.includes(model)) &&
+    rest.every(clause => /^(?:选择规格后自动发货|额度和有效期请?以商品详情为准)?$/.test(clause.trim()));
+}
+
+function miniMaxComparedModel(markdown) {
+  const positive = new Set();
+  const denied = new Set();
+  for (const sentence of positiveUseText(markdown).replace(/[*_`]/g, '').split(/[。！？!?；;\r\n]/u)) {
+    if (/未|没有|无法|不(?:在|再|曾|作|计入|参加|参与|对比|是)|尚无|暂无|否认|排除|而非|并非|假设|\b(?:not|never|without|excluded)\b/i.test(sentence)) {
+      miniMaxModelsIn(sentence).forEach(model => denied.add(model));
+      continue;
+    }
+    const prior = (sentence.match(MINIMAX_PRIOR_MODEL) || sentence.match(MINIMAX_FEED_PRIOR))?.[1];
+    if (prior && /(?:提升|提高|高出|多出)(?:了|约|达)?\s*[+＋]?\s*\d+(?:\.\d+)?\s*分/.test(sentence)) {
+      positive.add(miniMaxModelName(prior));
+    }
+  }
+  const [only] = positive;
+  return positive.size === 1 && !denied.has(only) ? only : '';
+}
+
+function isFocusedMiniMaxFaq(faq, question, sourceCount) {
+  if (sourceCount !== 1 || !/体验|试用|试跑|接进|怎么用|如何用|怎么接|如何接|自行部署/.test(question) ||
+      TOPICS.some(topic => topic.name !== 'MiniMax' && matchesDailyFaqTopic(question, topic.name))) return false;
+  return faq.split(/\r?\n/).slice(1).filter(line =>
+    /^\s*###\s+\S/.test(line) || /^\s*[^#].*[?？](?:\*\*)?\s*$/.test(line)).length === 1;
+}
+
 function faqEditorialEvidence(article) {
   const originalLinks = new Set();
   const renameLinks = new Set();
+  const miniMaxStories = new Map();
   for (const [, heading, body] of article.matchAll(/^##[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/gm)) {
     if (!/今日焦点|产品与功能|前沿研究|行业展望|开源\s*TOP|社媒精选|值得关注|AI\s*趣闻/i.test(heading)) continue;
     for (const [, title, text] of body.matchAll(/^###[ \t]+([^\r\n]+)\r?\n([\s\S]*?)(?=^###[ \t]+|(?![\s\S]))/gm)) {
-      for (const { url } of extractDailyMarkdownLinks(title + '\n' + text)) {
-        const key = faqSourceKey(url);
+      const links = new Set(extractDailyMarkdownLinks(title + '\n' + text).map(({url}) => faqSourceKey(url)).filter(Boolean));
+      // Only a published benchmark about this model can establish an older-model comparison.
+      const featured = miniMaxModelName(title.match(MINIMAX_HEAD_MODEL)?.[1]);
+      const previous = featured && /Arena|benchmark|评测|榜/i.test(title) ? miniMaxComparedModel(text) : '';
+      for (const key of links) {
         originalLinks.add(key);
         if (isGrokBuildRename(title)) renameLinks.add(key);
+        if (links.size === 1 && featured) {
+          miniMaxStories.set(key, { featured, previous: previous !== featured ? previous : '' });
+        }
       }
     }
   }
-  return { originalLinks, renameLinks };
+  return { originalLinks, renameLinks, miniMaxStories };
 }
 
 function publishedFaqSources(publishedUrls, items, originalLinks) {
@@ -310,7 +377,7 @@ function hasAvailableShopOffer(html, url) {
   return false;
 }
 
-async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, accountRecovery = false) {
+async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, { accountRecovery, miniMaxComparison } = {}) {
   try {
     const html = await fetchText(fetchImpl, product.url, timeoutMs);
     const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
@@ -322,6 +389,7 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
     if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name || detail.is_sold_out !== false ||
         !detail.skus?.some(sku => sku.is_active === true && sku.is_sold_out === false && sku.stock_status === 'in_stock')) return null;
     if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return null;
+    if (miniMaxComparison && !confirmsMiniMaxCodingModels(detail.description?.['zh-CN'], name)) return null;
     return { url: product.url, name };
   } catch {
     return null;
@@ -799,6 +867,14 @@ function sceneFallback(scene, originalFaq) {
   const link = '[爱窝啦·AI账号店的 ' + label + '](' + product.url + ')';
   const source = '[当天的使用案例](' + sourceUrl + ')';
   const header = '## **❓ 相关问题**\n\n';
+  if (scene.miniMaxComparison) {
+    const previous = scene.miniMaxComparison;
+    return header + '### 想试 MiniMax 的编程工作流，一定要等 ' + scene.miniMaxModel + ' 吗？\n\n' +
+      '**先拿一条真的报错试，比背榜单有用。** [当天的评测对比](' + sourceUrl + ')提到了上一代 ' + previous +
+      '；榜单成本不是你的账单。拿同一段代码跑跑，看补丁能不能过测试，再看实际花费。\n\n' +
+      '只想先跑通流程，可以看' + link + '。它是 ' + previous + ' 中转，不是 ' + scene.miniMaxModel +
+      ' 入口；只想测新模型，别买错。';
+  }
   if (scene.dictation) {
     const check = /半价/.test(product.name) ? '先查半价资格，符合再看' : '可以看';
     return header + formatDictationFaq('', { url: sourceUrl }, true,
@@ -832,6 +908,10 @@ function sceneFallback(scene, originalFaq) {
 }
 
 function matchesDelivery(scene, name) {
+  if (scene.miniMaxComparison) {
+    const models = miniMaxCodingModels(name);
+    return models.includes(scene.miniMaxComparison) && !models.includes(scene.miniMaxModel);
+  }
   if (scene.dictation) return isNativeRenewal(name);
   if (scene.accountRecovery) return GEMINI_IOS_PLAN_NAME.test(name);
   if (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText || scene.sourceText))) {
@@ -863,7 +943,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
   const faqSources = new Set(extractDailyMarkdownLinks(originalFaq || '').map(({ url }) => faqSourceKey(url)));
   const article = draft.replace(DAILY_FAQ_SECTION, '');
   const publishedUrls = new Map(extractDailyMarkdownLinks(article).map(link => [faqSourceKey(link.url), link.url]).filter(([key]) => key));
-  const { originalLinks, renameLinks } = faqEditorialEvidence(article);
+  const { originalLinks, renameLinks, miniMaxStories } = faqEditorialEvidence(article);
   const publishedSources = publishedFaqSources(publishedUrls, selectedItems, originalLinks);
   const recent = context.recentFaqs || [];
   const usedSources = new Set(recent.flatMap(item => item.sourceUrls || []).map(url => faqHistorySourceKey(faqSourceKey(url))).filter(Boolean));
@@ -926,18 +1006,25 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         !(topic.name === 'Gemini' && isAccountSuspension(title) && !googleRecovery) &&
         !(/^(?:Grok|Cursor)$/.test(topic.name) && isGrokBuildRename(title)) &&
         (topic.pattern.test(title) || /^Project Name:/im.test(text)))))
-      .map((topic) => {
+      .flatMap((topic) => {
         const faqMatch = exactFaq(topic);
         const accountRecovery = topic.name === 'Gemini' && googleRecovery;
-        return { topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch,
-          useText: accountRecovery ? 'Gemini 续费' : faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
-          accountRecovery,
+        const miniMaxModel = verifyDelivery && topic.name === 'MiniMax' ? miniMaxModelName(title.match(MINIMAX_HEAD_MODEL)?.[1]) : '';
+        const miniMaxStory = miniMaxStories.get(faqSourceKey(sourceUrl));
+        const miniMaxComparison = miniMaxModel && miniMaxStory?.featured === miniMaxModel && miniMaxStory.previous &&
+          miniMaxComparedModel(visible) === miniMaxStory.previous ? miniMaxStory.previous : '';
+        if (verifyDelivery && topic.name === 'MiniMax' && (!miniMaxComparison ||
+            (originalFaq && (!faqMatch || !isFocusedMiniMaxFaq(originalFaq, faqQuestion, faqSources.size))))) return [];
+        return [{ topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch,
+          useText: accountRecovery ? 'Gemini 续费' : miniMaxComparison ? 'MiniMax 编程工作流 API' :
+            faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
+          accountRecovery, miniMaxModel, miniMaxComparison,
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
           flow: verifyDelivery && topic.name === 'Gemini' && /\bGoogle Flow\b/i.test(visible) && ANTIGRAVITY.test(positiveUseText(visible)),
           score: (faqMatch ? 70 : cited(evidence) ? 50 : 0) + (/^(?:ChatGPT|Codex)$/.test(topic.name) ? 20 : 0) +
             (/skill|技能|工作流|编程|写代码/i.test(visible) ? 10 : 0) -
             (/登录|登入|OAuth|打不开|无法访问|封号/i.test(visible) ? 30 : 0),
-        };
+        }];
       });
   });
   const fresh = candidates.filter((candidate) => !isUsed({ keys: candidate.sourceKeys }) && !recent.some((item) =>
@@ -979,7 +1066,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       ? 'https://antigravity.google/pricing' : FAQ_OFFICIAL_PAGES[scene.topic];
     const [official, verified] = await Promise.all([
       loadFaqReference(officialUrl, fetchImpl, timeoutMs),
-      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, scene.accountRecovery)
+      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, scene)
         : fetchText(fetchImpl, product.url, timeoutMs).then(html => {
           const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
           return extractCanonical(html) === product.url && eligibleProduct(rule, name, useText) ? { ...product, name } : null;

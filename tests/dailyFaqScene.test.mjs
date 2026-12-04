@@ -19,6 +19,120 @@ const context = {
 const article = `## 新闻\r\n\r\n[Claude Code 技能库](${sourceUrl})\r\n\r\n![图片](https://example.org/image.png)\r\n\r\n`;
 const oldFaq = '## **❓ 相关问题**\n\n### 项目是什么？\n\n旧问答。\n\n';
 const footer = '## 页脚\r\n\r\n不能改变。\r\n';
+const dec04Source = 'https://www.bestblogs.dev/en/status/2128512601227452723?utm_source=rss&utm_medium=feed&utm_campaign=resources&entry=rss_article_item';
+const dec04Product = 'https://www.aivora.cn/products/minimax-m3-coding-plan-packages';
+const dec04Name = 'MiniMax M3.1 Flash / M3｜Coding Plan 中转';
+const dec04Description = '支持 M3.1 Flash / M3。选择规格后自动发货，额度和有效期请以商品详情为准。';
+const dec04Title = 'MiniMax-M4 登顶 Agent Arena 开源榜';
+const dec04Previous = '相比上一代 M3.1-Flash，性能提升 149 分。';
+const dec04News = '## **🔥 今日焦点 TOP 10**\n\n### 4. ' + dec04Title + '\n\n' +
+  '**开源 Agent 榜换了头名。** Arena.ai 评测显示，[MiniMax-M4 以 1194 分夺得开源第一](' + dec04Source +
+  ')。调用成本为 **$0.35**，较 Kimi K3.1 Pro 低 **73%**。' + dec04Previous + '\n\n';
+const dec04Faq = '## **❓ 相关问题**\n\n**MiniMax-M4 登顶后调用成本降了多少，个人怎么体验？**\n\n' +
+  '**评测显示其成本为 $0.35。** [Arena.ai 的评测数据](' + dec04Source + ')同时给出 1194 分的开源榜成绩。\n\n';
+const dec04Item = 'News Title: ' + dec04Title + '\nUrl: ' + dec04Source + '\nContent Summary: ' + dec04Previous;
+const dec04Api = dec04Product.replace('/products/', '/api/v1/public/products/');
+const dec04Shop = {catalogUrl:'https://www.aivora.cn/products', catalogVerified:true, topics:['MiniMax'],
+  products:[{name:dec04Name,url:dec04Product}], productUrls:[dec04Product], sourceItems:[dec04Item]};
+function dec04Fetch(calls, { name = dec04Name, description = dec04Description, available = true, canonical = dec04Product } = {}) {
+  return async (url) => {
+    calls.push(url);
+    if (url === dec04Product) return stockPage(canonical, name);
+    if (url === dec04Api) return Response.json({ data: { slug:'minimax-m3-coding-plan-packages',
+      title:{'zh-CN':name}, description:{'zh-CN':description}, is_sold_out:!available,
+      skus:[{is_active:true,is_sold_out:!available,stock_status:available ? 'in_stock' : 'out_of_stock'}],
+    } });
+    return new Response(null, { status:503 });
+  };
+}
+
+test('Dec 4 natural FAQ replay: a named compared model is an optional store alternative, not the new model', async () => {
+  const calls = [];
+  const fetchImpl = dec04Fetch(calls);
+  const out = await runOptional({
+    loadDailyFaqSceneContext: (body, items, shop, opts) => loadDailyFaqSceneContext(body, items, shop, { ...opts, fetchImpl }),
+    generateContentWithTransportFallback: () => assert.fail('The verified comparison does not need a model call'),
+  })(dec04News + dec04Faq + footer, dec04Shop, { date:'2026-12-04', items:[dec04Item] });
+  assert.equal(out.markdown.replace(DAILY_FAQ_SECTION, ''), dec04News + footer);
+  const faq = out.markdown.match(DAILY_FAQ_SECTION)[0];
+  assert.ok(faq.includes(dec04Source));
+  assert.ok(faq.includes(dec04Product));
+  assert.match(faq, /M3\.1 Flash.*不是\s*M4\s*入口/s);
+  assert.doesNotMatch(faq, /0\.35|73%|最低|官网会员可用/);
+  assert.equal(out.debug.dailyFaqOfferCandidatesChecked, 1);
+  assert.equal(out.debug.dailyFaqSeparateGenerationAttempted, false);
+  assert.ok(calls.includes(dec04Api));
+});
+
+test('MiniMax comparison requires the same published story, confirmed model delivery, and unused in-stock SKU', async () => {
+  const apiFaq = dec04Faq.replace('个人怎么体验', '如何用 API 体验');
+  const noComparison = dec04News.replace(dec04Previous, '');
+  const otherArticle = '### 5. 另一则新闻\n\n' + dec04Previous + '\n\n';
+  const otherModel = dec04News.replace('M3.1-Flash', 'M3.1-Pro');
+  for (const [body, context, options] of [
+    [noComparison + apiFaq, dec04Shop, {}],
+    [noComparison + otherArticle + apiFaq, dec04Shop, {}],
+    [otherModel + apiFaq, dec04Shop, {}],
+    [dec04News + dec04Faq, dec04Shop, { description:'支持 M3。' }],
+    [dec04News + dec04Faq, dec04Shop, { description:'支持 M3.1 Flash / M3。M3.1 Flash 暂停供应。' }],
+    [dec04News + dec04Faq, dec04Shop, { description:'支持 M3.1 Flash / M3。前者已停止交付。' }],
+    [dec04News + dec04Faq, dec04Shop, { description:'支持 M3.1 Flash / M3。前者不再交付，只发后者。' }],
+    [dec04News + dec04Faq, dec04Shop, { available:false }],
+    [dec04News + dec04Faq, dec04Shop, { canonical:'https://www.aivora.cn/products/not-the-same' }],
+    [dec04News + dec04Faq, {...dec04Shop,recentFaqs:[{productUrls:[dec04Product]}]}, {}],
+    [dec04News + dec04Faq, {...dec04Shop,recentFaqs:[{sourceUrls:[dec04Source]}]}, {}],
+    [dec04News + dec04Faq, {...dec04Shop,faqHistoryUnavailable:true}, {}],
+  ]) {
+    const fetchImpl = dec04Fetch([], options);
+    const scene = await loadDailyFaqSceneContext(body, [dec04Item], context, { verifyDelivery:true, fetchImpl });
+    const output = await ensureDailyFaqProductLinks(body, scene, { fetchImpl });
+    assert.equal(output.links.length, 0);
+    assert.ok(!output.markdown.includes(dec04Product));
+  }
+});
+
+test('MiniMax evidence cannot use a negated comparison, collapse variants, or replace an unrelated FAQ', async () => {
+  const oldTitle = dec04Item.replace(dec04Title, 'MiniMax 评测出炉');
+  const negated = dec04Previous.replace('相比', '未与');
+  const f = dec04Fetch([]);
+  const apiFaq = dec04Faq.replace('个人怎么体验', '如何用 API 体验');
+  const claudeFaq = '## **❓ 相关问题**\n\n### Claude 怎么查看已有订阅？\n\n打开[官方产品页](https://claude.ai/)。\n\n';
+  const extraQuestion = '### Claude 怎么查看已有订阅？\n\n打开[官方产品页](https://claude.ai/)。\n\n';
+  const otherSource = 'https://claude.ai/';
+  const otherNews = '### 5. Claude 官方介绍账号功能\n\n[官方产品页](' + otherSource + ')。\n\n';
+  const mixedTopic = dec04Faq.replace('MiniMax-M4 登顶后调用成本降了多少，个人怎么体验？', 'Claude 和 MiniMax 的账号历史可以迁移吗？');
+  const costOnly = dec04Faq.replace('MiniMax-M4 登顶后调用成本降了多少，个人怎么体验？', 'MiniMax-M4 和 Kimi K3.1 Pro 的调用成本差多少？');
+  const twoCitations = dec04Faq.trimEnd() + ' [另一条新闻](' + otherSource + ')。\n\n';
+  const m4 = 'MiniMax M4｜Coding Plan 中转';
+  for (const [body, input, context, fetchImpl, unchanged] of [
+    [dec04News.replace(dec04Previous,negated) + apiFaq, dec04Item, dec04Shop, f],
+    [dec04News + apiFaq, dec04Item.replace(dec04Previous,negated), dec04Shop, f],
+    [dec04News + apiFaq, dec04Item + ' M3.1 Flash 不在此次对比中。', dec04Shop, f],
+    [dec04News + apiFaq, oldTitle, dec04Shop, f],
+    [dec04News.replaceAll('MiniMax-M4','MiniMax-M4 Ultra') + apiFaq.replaceAll('MiniMax-M4','MiniMax-M4 Ultra'),
+      dec04Item.replaceAll('MiniMax-M4','MiniMax-M4 Ultra'), {...dec04Shop,products:[{name:m4,url:dec04Product}]},
+      dec04Fetch([], {name:m4,description:'支持 M4。'})],
+    [dec04News.replaceAll('MiniMax-M4','MiniMax-M4 Preview') + apiFaq.replaceAll('MiniMax-M4','MiniMax-M4 Preview'),
+      dec04Item.replaceAll('MiniMax-M4','MiniMax-M4 Preview'), {...dec04Shop,products:[{name:m4,url:dec04Product}]},
+      dec04Fetch([], {name:m4,description:'支持 M4。'})],
+    [dec04News.replaceAll('MiniMax-M4','MiniMax-M4（Preview）') + apiFaq.replaceAll('MiniMax-M4','MiniMax-M4（Preview）'),
+      dec04Item.replaceAll('MiniMax-M4','MiniMax-M4（Preview）'), {...dec04Shop,products:[{name:m4,url:dec04Product}]},
+      dec04Fetch([], {name:m4,description:'支持 M4。'})],
+    [dec04News.replaceAll('M3.1-Flash','M3.1 Flash Lite') + apiFaq,
+      dec04Item.replaceAll('M3.1-Flash','M3.1 Flash Lite'), dec04Shop, f],
+    [dec04News + claudeFaq, dec04Item, dec04Shop, f, true],
+    [dec04News + dec04Faq + extraQuestion, dec04Item, dec04Shop, f, true],
+    [dec04News + otherNews + mixedTopic, dec04Item, dec04Shop, f, true],
+    [dec04News + costOnly, dec04Item, dec04Shop, f, true],
+    [dec04News + otherNews + twoCitations, dec04Item, dec04Shop, f, true],
+  ]) {
+    const scene = await loadDailyFaqSceneContext(body,[input],context,{verifyDelivery:true,fetchImpl});
+    const out = await ensureDailyFaqProductLinks(body,scene,{fetchImpl});
+    assert.equal(out.links.length,0);
+    if (unchanged) assert.equal(out.markdown,body);
+  }
+});
+
 const dec01Post = 'https://x.com/build/status/2127470300136964424';
 const dec01Repost = 'https://x.com/dotey/status/2127487396484690007';
 const dec01Name = 'Grok Plus｜充值续费【月卡·含Cursor】';
