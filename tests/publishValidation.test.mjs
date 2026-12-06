@@ -776,6 +776,53 @@ test("an incidental education discount does not turn an AI hardware story into a
   assert.doesNotMatch(result.issues.join("\n"), /welfare\/freebie items should stay in watch section/i);
 });
 
+test("December 6: Microsoft FreeHand and unrelated URL slugs are not welfare items", () => {
+  const summaryText = "微软研究比较了智能体框架的实际任务表现，不是优惠或赠送活动。";
+  for (const [label, url] of [
+    ["微软项目页", "https://microsoft.github.io/FreeHand/"],
+    ["FreeHand 项目页", "https://example.com/research"],
+    ["研究结果", "https://example.com/research?ref=promo&source=credit"],
+    ["智能体实验", "https://example.com/Agent_(2026)/discount-ablation"],
+    ["Dependency-free agent harness", "https://example.com/research"],
+    ["Credit assignment in reinforcement learning", "https://example.com/research"],
+  ]) {
+    const result = validateDailyPublication({
+      summaryText,
+      pageMarkdown: `## **今日摘要**\n\n${summaryText}\n\n## **🔥 今日焦点 TOP 1**\n\n` +
+        `### 1. 微软实验：少做预设，强模型部分任务更省\n\n[${label}](${url})报告了五类任务的对比结果。`,
+      minimumTopItems: 1,
+    });
+    assert.doesNotMatch(result.issues.join("\n"), /welfare\/freebie items should stay in watch section/i, label);
+  }
+});
+
+test("promotional wording stays out of TOP even without a promotional URL", () => {
+  const summaryText = "今天的新闻和优惠应分区，明确的优惠活动不得进入今日焦点。";
+  for (const heading of ["领取免费额度", "Free credits for new users", "AI 工具发放优惠券", "Free 30-day trial",
+    "New users receive $20 in API credits", "AI Pro is free for 48 hours"]) {
+    const result = validateDailyPublication({
+      summaryText,
+      pageMarkdown: `## **今日摘要**\n\n${summaryText}\n\n## **🔥 今日焦点 TOP 1**\n\n### 1. ${heading}\n\n` +
+        `[活动页面](https://example.com/update)公布了活动安排。`,
+      minimumTopItems: 1,
+    });
+    assert.match(result.issues.join("\n"), /welfare\/freebie items should stay in watch section/i, heading);
+  }
+});
+
+test("the watch cap still counts English promotions on ordinary URLs", () => {
+  const summaryText = "今天的简报分开报道新项目与推广，两则推广不得同时放进值得关注。";
+  const result = validateDailyPublication({
+    summaryText,
+    pageMarkdown: `## **今日摘要**\n\n${summaryText}\n\n## **🔥 今日焦点 TOP 1**\n\n` +
+      `### 1. 团队报告智能体实验结果\n\n[研究项目](https://example.org/study)给出基准与局限。\n\n` +
+      `## **📌 值得关注**\n\n- [Free 30-day trial](https://example.com/a)\n\n` +
+      `- [New users receive $20 in API credits](https://example.com/b)`,
+    minimumTopItems: 1,
+  });
+  assert.match(result.issues.join("\n"), /at most one welfare\/freebie item/i);
+});
+
 test("validateDailyPublication rejects meta commentary but allows an omitted FAQ section", () => {
   const result = validateDailyPublication({
     summaryText: "谷歌发了新模型，开源工具也不少。",

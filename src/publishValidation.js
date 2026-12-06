@@ -9,7 +9,7 @@ const COMMON_FAILURE_PATTERNS = [
 ];
 
 import { normalizeGithubProjectUrl } from "./githubTopProjectDedupe.js";
-import { extractNumberedDailyItems } from "./dailyMarkdownItems.js";
+import { dailyInlineLinkRanges, extractNumberedDailyItems } from "./dailyMarkdownItems.js";
 import { collectDailyWritingStyleWarnings } from "./dailyWritingQuality.js";
 import { validateOpportunityAivoraLinks } from "./opportunityAivoraLinkPolicy.js";
 import {
@@ -292,14 +292,20 @@ function isOpenSourceProjectContext(context, url = "") {
   return /开源(项目|库|工具|模型)|GitHub\s*(项目|仓库)|仓库|repo(?:sitory)?|open[-\s]?source\s+project|Star|stars/i.test(text);
 }
 
-function isWelfareContext(context, url = "") {
-  const text = `${context || ""} ${url || ""}`;
-  return /每日薅羊毛|薅羊毛|羊毛|福利|优惠|限免|白嫖|折扣|兑换|代金券|coupon|promo|discount|free|credit/i.test(text);
+function isWelfareContext(context) {
+  // Source URLs and names such as FreeHand are not evidence of an offer.
+  let text = String(context || "");
+  for (const { start, end } of dailyInlineLinkRanges(text).reverse()) {
+    const label = text.slice(start, end).match(/^!?\[((?:\\[^\r\n]|[^\]\\\r\n])*)\]\(/)?.[1] || "";
+    text = text.slice(0, start) + label + text.slice(end);
+  }
+  text = text.replace(/https?:\/\/[^\s<>"'，。！？；、]+/gi, " ");
+  return /薅羊毛|羊毛|福利|优惠|限免|白嫖|折扣|兑换|代金券|免费额度|限时免费|注册送|\b(?:coupons?|promo(?:s|tion(?:s|al)?)?|discount(?:s|ed|ing)?|freebies?)\b|(?<![\w-])free\b|\bcredits?\b(?![ -]+assignment\b)/i.test(text);
 }
 
 function isWelfareTopItem(item) {
   const lead = String(item.body || "").trimStart().split(/[。！？\r\n]/, 1)[0];
-  return isWelfareContext(`${item.title} ${lead}`, item.url);
+  return isWelfareContext(`${item.title} ${lead}`);
 }
 
 function isPaperLikeContext(context, url = "") {
@@ -579,7 +585,7 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
   }
 
   const watchWelfareCount = extractLinkContexts(watchSection).reduce(
-    (count, item) => count + item.links.filter((link) => isWelfareContext(item.chunk, link.url)).length,
+    (count, item) => count + (isWelfareContext(item.chunk) ? item.links.length : 0),
     0,
   );
   if (watchWelfareCount > 1) {

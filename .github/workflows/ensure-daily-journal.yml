@@ -34,6 +34,7 @@ jobs:
     env:
       WORKER_BASE_URL: https://cloudflare-ai-lnsight-daily.sabrinamisan090.workers.dev
       FRONTEND_REPO: dongyu19920904/Hextra-AI-Insight-Daily
+      FRONTEND_DATA_REF: main
 
     steps:
       - name: Checkout backend repo
@@ -84,8 +85,8 @@ jobs:
           TARGET_DATE: ${{ steps.target.outputs.date }}
           YEAR_MONTH: ${{ steps.target.outputs.year_month }}
         run: |
-          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md"
-          HOME_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/_index.md"
+          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md?ref=${FRONTEND_DATA_REF}"
+          HOME_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/_index.md?ref=${FRONTEND_DATA_REF}"
           EXPECTED_HOME_NEXT="/${YEAR_MONTH}/${TARGET_DATE}"
           PAGE_STATUS_CODE=$(curl -sS -o page-check.json -w "%{http_code}" -H "User-Agent: github-actions" "$PAGE_URL")
           echo "status=$PAGE_STATUS_CODE" >> "$GITHUB_OUTPUT"
@@ -93,13 +94,20 @@ jobs:
           if [ "$PAGE_STATUS_CODE" = "200" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Today's AI daily page already exists."
-          else
+          elif [ "$PAGE_STATUS_CODE" = "404" ]; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "Today's AI daily page is missing."
+          else
+            echo "::error::Cannot determine daily page state (status=${PAGE_STATUS_CODE})."
+            exit 1
           fi
 
           HOME_STATUS_CODE=$(curl -sS -o home-check.json -w "%{http_code}" -H "User-Agent: github-actions" "$HOME_URL")
           echo "home_status=$HOME_STATUS_CODE" >> "$GITHUB_OUTPUT"
+          if [ "$HOME_STATUS_CODE" != "200" ] && [ "$HOME_STATUS_CODE" != "404" ]; then
+            echo "::error::Cannot determine daily home state (status=${HOME_STATUS_CODE})."
+            exit 1
+          fi
 
           HOME_NEXT=""
           if [ "$HOME_STATUS_CODE" = "200" ]; then
@@ -340,8 +348,8 @@ jobs:
           TARGET_DATE: ${{ steps.target.outputs.date }}
           YEAR_MONTH: ${{ steps.target.outputs.year_month }}
         run: |
-          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md"
-          HOME_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/_index.md"
+          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md?ref=${FRONTEND_DATA_REF}"
+          HOME_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/_index.md?ref=${FRONTEND_DATA_REF}"
           EXPECTED_HOME_NEXT="/${YEAR_MONTH}/${TARGET_DATE}"
 
           for attempt in 1 2 3 4 5; do
@@ -385,7 +393,7 @@ jobs:
           TARGET_DATE: ${{ steps.target.outputs.date }}
           YEAR_MONTH: ${{ steps.target.outputs.year_month }}
         run: |
-          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md"
+          PAGE_URL="https://api.github.com/repos/${FRONTEND_REPO}/contents/content/cn/${YEAR_MONTH}/${TARGET_DATE}.md?ref=${FRONTEND_DATA_REF}"
           STATUS_CODE=$(curl -sS -o publication-page.json -w "%{http_code}" -H "User-Agent: github-actions" "$PAGE_URL")
           if [ "$STATUS_CODE" != "200" ]; then
             echo "::error::Unable to fetch daily page content for validation (status=${STATUS_CODE})."
