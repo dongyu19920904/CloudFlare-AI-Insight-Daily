@@ -810,6 +810,7 @@ function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssu
         invalidMarkdown || "(空)",
         "",
         "输出前做最后一次逐项检查：",
+        "- 只改写来源能证明的动作。把人和模型分清，保留估算及核验范围。个人观点不能扩成行业共识。趣闻也不要虚构委托任务；用有具体细节的原帖，链接指向该原帖而非转发镜像。",
         duplicateSourceChecklist,
         ...(unused.length ? [`- 上稿未引用的焦点候选及备用来源：${unused.join('、')}。需要补位时从中选取，按对应素材整条重写，不得只换链接。`] : []),
         `- 主候选和去重备用合计充足时，今日焦点必须保持 ${DAILY_TOP_TARGET} 条；两者各自最多使用一次，专用区素材不得回流凑数`,

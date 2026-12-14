@@ -168,6 +168,9 @@ test('public newsroom and changelog retain release names and feature labels, not
 
 test('ignore retracted updates even when the announcement itself looks valid', () => {
   for (const description of ['We added ChatGPT voice input. We rolled it back.',
+    'We added ChatGPT voice input. We rolled the feature back.',
+    'We added ChatGPT voice input. Only for an internal demo.',
+    'We rolled the feature back. We reset ChatGPT limits.',
     'We have paused this. We reset Codex limits.', reply + ' Correction: this was incorrect.']) {
     assert.equal(withOpenAiNote(main,[{...tibo,description}],[],valid),main);
   }

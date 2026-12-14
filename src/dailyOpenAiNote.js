@@ -2,7 +2,7 @@
 function usageNote(item) {
   const { handle, description, url } = item;
   const text = description.replace(/\s+/g, ' ').replace(/’/g, "'").trim();
-  if (/\b(?:roll(?:ed|ing)? (?:it |this |the change )?back|rollback|revert(?:ed|ing)?|withdrawn|withdrew|cancel(?:l?ed)?|postponed|paused|temporarily disabled|no longer|correction|retracted)\b/i.test(text)) return;
+  if (/\b(?:roll(?:s|ed|ing)?\b[^.!?]{0,100}\bback|rollback|revert(?:ed|ing)?|withdrawn|withdrew|cancel(?:l?ed)?|postponed|paused|temporarily disabled|no longer|correction|retracted)\b/i.test(text)) return;
   const log = handle === 'changelog';
   if (handle === 'newsroom') {
     if (!/^https:\/\/openai\.com\/index\/[\w-]+\/?$/.test(url)) return;
@@ -58,7 +58,8 @@ function usageNote(item) {
   ];
   for (const [english, feature, keywords, action] of next) {
     const match = text.match(new RegExp('(?:^|[.!] +)(?:we(?: have|\\x27ve)? )?(added|introducing|launching|released|rolling out) (?:a |the )?(?:new )?(?:(Codex|ChatGPT) )?(?:' + english + ')(?: for (Codex|ChatGPT))?(?:[.!]|$)', 'i'));
-    if (!match) continue;
+    // A second sentence can narrow eligibility or retract the original announcement.
+    if (!match || match[0] !== text) continue;
     const product = match[2] || match[3] || (log && item.title.match(/\b(Codex|ChatGPT)\b/i)?.[1]);
     if (!product) continue;
     const name = /^codex$/i.test(product) ? 'Codex' : 'ChatGPT';
