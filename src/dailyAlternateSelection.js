@@ -1,5 +1,5 @@
-import { buildDailyPromptSelection } from './dailyPromptSelection.js';
-import { countDailyTopEligiblePromptItems, getDailyPromptAllocationStats } from './dailyGenerationPromptInput.js';
+import { buildDailyPromptSelection, getDailyPublisherKey, normalizeReplayUrl } from './dailyPromptSelection.js';
+import { getDailyPromptPlan, getDailyPromptAllocationStats } from './dailyGenerationPromptInput.js';
 
 function getPromptSourceUrl(item) {
   return /^Url:\s*(https?:\/\/\S+)/im.exec(String(item || ''))?.[1] || '';
@@ -12,19 +12,23 @@ export function shouldReselectDailySources(issues) {
 }
 
 export function selectAlternateDailySources(allUnifiedData, env, selectedContentItems, requirements = {}) {
-  const originalUrls = new Set(selectedContentItems.map(getPromptSourceUrl).filter(Boolean));
+  const topUrls = (items, fun) => getDailyPromptPlan(items, fun).topCandidateItems.map(getPromptSourceUrl).filter(Boolean);
+  const originalUrls = topUrls(selectedContentItems, requirements.dailyFunContentItems);
+  const duplicates = requirements.duplicateSourceUrls || [];
+  const duplicateKeys = new Set(duplicates.map(normalizeReplayUrl));
+  const pool = duplicates.length ? Object.values(allUnifiedData).flat().filter(item => item?.url) : [];
+  const publishers = new Set(pool.filter(item => duplicateKeys.has(normalizeReplayUrl(item.url))).map(getDailyPublisherKey));
+  const blocked = [...duplicates, ...pool.filter(item => publishers.has(getDailyPublisherKey(item))).map(item => item.url)];
+  const seen = new Set([...originalUrls, ...blocked].map(normalizeReplayUrl));
 
-  // Try the lowest-ranked selected sources first so important leading stories stay available.
-  for (const excludedUrl of [...originalUrls].reverse()) {
+  // A previous post in the same thread is not a fresh replacement for a repeated source.
+  for (const excludedUrl of new Set([...duplicates, ...originalUrls.reverse()])) {
     const alternative = buildDailyPromptSelection(allUnifiedData, env, {
-      excludedSourceUrls: [excludedUrl],
+      excludedSourceUrls: [...blocked, excludedUrl],
     });
-    const alternativeUrls = new Set(alternative.selectedContentItems.map(getPromptSourceUrl).filter(Boolean));
-    if (![...alternativeUrls].some((url) => !originalUrls.has(url))) continue;
-    if (countDailyTopEligiblePromptItems(
-      alternative.selectedContentItems,
-      alternative.dailyFunContentItems
-    ) < (requirements.minimumTopItems || 10)) continue;
+    const alternativeUrls = topUrls(alternative.selectedContentItems, alternative.dailyFunContentItems);
+    const addedSourceUrls = alternativeUrls.filter(url => !seen.has(normalizeReplayUrl(url)));
+    if (!addedSourceUrls.length || alternativeUrls.length < (requirements.minimumTopItems || 10)) continue;
 
     const allocation = getDailyPromptAllocationStats(
       alternative.selectedContentItems,
@@ -43,7 +47,7 @@ export function selectAlternateDailySources(allUnifiedData, env, selectedContent
     return {
       ...alternative,
       excludedUrl,
-      addedSourceUrls: [...alternativeUrls].filter((url) => !originalUrls.has(url)),
+      addedSourceUrls,
     };
   }
 

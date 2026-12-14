@@ -96,7 +96,7 @@ export function inferDailyPromptSourceType(item) {
   return sourceType;
 }
 
-function normalizeReplayUrl(url) {
+export function normalizeReplayUrl(url) {
   if (!url) return "";
 
   try {
@@ -353,7 +353,7 @@ function hasAiRelevanceSignal(text) {
   return (
     /\b(ai|agi|llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|xai|grok|copilot|sora|llama|mistral|deepseek|qwen|kimi|cursor|codex|mcp|rag|agent|agentic|prompt|prompts|transformer|diffusion|embedding|inference|fine[-\s]?tuning|vibe\s*cod(?:e|ing))\b/i.test(text) ||
     /\b(machine learning|deep learning|computer vision|natural language|neural network|generative|autonomous agent)\b/i.test(text) ||
-    /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|推理|训练|提示词|开源模型|本地模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
+    /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|推理|训练(?!营)|机器人.{0,60}(?:步态|越野|自主导航|避障|自主行走|抓取|运动控制)|提示词|开源模型|本地模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
   );
 }
 

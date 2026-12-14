@@ -346,39 +346,19 @@ function selectSupplementalDailyTopBackupItems(
   }
 
   const neededForTop = Math.max(0, DAILY_TOP_TARGET - topItemCount);
-  const selectableCount = backupItems.length === neededForTop
+  // With a full TOP the first fun candidate was already set aside by slice(1).
+  const selectableCount = backupItems.length === neededForTop || (neededForTop === 0 && backupItems.length === 1)
     ? backupItems.length
     : Math.max(0, backupItems.length - 1);
   return backupItems.slice(0, Math.min(limit, selectableCount));
 }
 
 export function getDailyPromptAllocationStats(selectedContentItems = [], dailyFunContentItems = []) {
-  const dedupedSelectedItems = dedupeDailyPromptItemsByUrl(selectedContentItems);
-  const primaryItems = dedupedSelectedItems
-    .filter(Boolean)
-    .filter((item) => !isDailyWatchOnlyPromptItem(item))
-    .filter((item) => !isDailyPromptHiddenItem(item));
-  const allocation = allocateDailyPromptItems(primaryItems);
-  const supplementalSocialItems = selectSupplementalDailySocialItems(
-    dedupedSelectedItems,
-    dailyFunContentItems,
-    allocation.reserved.socialMedia
-  );
-  const supplementalTopBackupItems = selectSupplementalDailyTopBackupItems(
-    dedupedSelectedItems,
-    dailyFunContentItems,
-    supplementalSocialItems,
-    allocation.topItems.length
-  );
-  const topCapacityFillCount = Math.min(
-    supplementalTopBackupItems.length,
-    Math.max(0, DAILY_TOP_TARGET - allocation.topItems.length)
-  );
-
+  const { allocation, socialSectionItems, topCandidateItems } = getDailyPromptPlan(selectedContentItems, dailyFunContentItems);
   return {
-    topItems: Math.min(DAILY_TOP_TARGET, allocation.topItems.length + topCapacityFillCount),
+    topItems: topCandidateItems.length,
     reservedProjectItems: allocation.reserved.project.length,
-    reservedSocialItems: allocation.reserved.socialMedia.length + supplementalSocialItems.length,
+    reservedSocialItems: socialSectionItems.length,
     reservedPaperItems: allocation.reserved.paper.length,
     reservedNewsItems: allocation.reserved.news.length,
   };
@@ -388,7 +368,7 @@ export function countDailyTopEligiblePromptItems(selectedContentItems = [], dail
   return getDailyPromptAllocationStats(selectedContentItems, dailyFunContentItems).topItems;
 }
 
-export function buildDailyGenerationPromptInput(selectedContentItems = [], dailyFunContentItems = []) {
+export function getDailyPromptPlan(selectedContentItems = [], dailyFunContentItems = []) {
   const allSelectedItems = dedupeDailyPromptItemsByUrl(selectedContentItems);
   const allPrimaryItems = allSelectedItems.filter((item) => !isDailyPromptHiddenItem(item));
   const watchOnlyItems = allPrimaryItems.filter((item) => isDailyWatchOnlyPromptItem(item));
@@ -416,6 +396,12 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     ...overflowTopBackupItems,
     ...replacementTopBackupItems,
   ];
+  return { allocation, socialSectionItems, topCandidateItems, dedupeReplacementItems, promotedTopBackupItems, watchOnlyItems };
+}
+
+export function buildDailyGenerationPromptInput(selectedContentItems = [], dailyFunContentItems = []) {
+  const { allocation, socialSectionItems, topCandidateItems, dedupeReplacementItems, promotedTopBackupItems, watchOnlyItems } =
+    getDailyPromptPlan(selectedContentItems, dailyFunContentItems);
   const { project: projectCount, socialMedia: socialCount, paper: paperCount, news: newsCount } = allocation.counts;
   const openSourceReserve = allocation.reserved.project.length;
   const socialReserve = socialSectionItems.length;

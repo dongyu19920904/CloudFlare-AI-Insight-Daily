@@ -132,6 +132,7 @@ import { enrichDailySourceMedia } from '../dailySourceMedia.js';
 import { extractNumberedDailyItems } from '../dailyMarkdownItems.js';
 import {
     buildDailyGenerationPromptInput,
+    getDailyPromptPlan,
     countDailyTopEligiblePromptItems,
     getDailyPromptAllocationStats,
 } from '../dailyGenerationPromptInput.js';
@@ -752,7 +753,7 @@ function getDuplicateDailyTopSourceUrls(markdown) {
     for (const item of extractNumberedDailyItems(markdown)) {
         const url = String(item?.url || '').trim();
         if (!url) continue;
-        const key = url.toLowerCase();
+        const key = normalizeReplayUrl(url);
         if (seen.has(key)) duplicates.add(url);
         seen.add(key);
     }
@@ -760,10 +761,15 @@ function getDuplicateDailyTopSourceUrls(markdown) {
     return [...duplicates];
 }
 
-function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssues, dateStr) {
+function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssues, dateStr, selected, fun) {
     const duplicateTopSourceUrls = getDuplicateDailyTopSourceUrls(invalidMarkdown);
+    const used = new Set(extractNumberedDailyItems(invalidMarkdown).flatMap(item => item.bodyLinks.map(link => link.url).concat(item.url)));
+    const { topCandidateItems, dedupeReplacementItems } = getDailyPromptPlan(selected, fun);
+    const unused = [...topCandidateItems, ...dedupeReplacementItems]
+        .map(item => /^Url:[ \t]*(\S+)/im.exec(item)?.[1])
+        .filter(url => url && !used.has(url));
     const duplicateSourceChecklist = duplicateTopSourceUrls.length > 0
-        ? duplicateTopSourceUrls.map((url) => `- 必须把 ${url} 在今日焦点中的多条内容合并为 1 条，空出的序号使用去重备用素材补足`).join('\n')
+        ? duplicateTopSourceUrls.map((url) => `- 必须把 ${url} 在今日焦点中的多条内容合并为 1 条，空位用未写的独立事件补足`).join('\n')
         : "- 今日焦点中的每个原始来源 URL 最多出现一次";
     return [
         "你上一次输出的日报正文不合格，请立即重写，不要解释原因，不要道歉，不要拒答。",
@@ -802,6 +808,7 @@ function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssu
         "",
         "输出前做最后一次逐项检查：",
         duplicateSourceChecklist,
+        ...(unused.length ? [`- 上稿未引用的焦点候选及备用来源：${unused.join('、')}。需要补位时从中选取，按对应素材整条重写，不得只换链接。`] : []),
         `- 主候选和去重备用合计充足时，今日焦点必须保持 ${DAILY_TOP_TARGET} 条；两者各自最多使用一次，专用区素材不得回流凑数`,
         "- 来源名称必须留在链接外；链接只包住核心事实，不得使用“AIBase 对这项消息的报道”或“宝玉整理的技术细节”一类来源标签",
         "- 今日焦点每条正文必须有 3 个短高亮：1 个开头结论和 2 个事实重点；长句拆成短句，不得通过删除事实来缩短",
@@ -1546,7 +1553,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         try {
         let repairedOutputOfCall2 = await generateContentWithTransportFallback(
             dailyBodyGenerationEnv,
-            buildDailyRepairPrompt(outputOfCall2User, outputOfCall2, repairIssues, dateStr),
+            buildDailyRepairPrompt(outputOfCall2User, outputOfCall2, repairIssues, dateStr, selectedContentItems, options.dailyFunContentItems),
             outputOfCall2System
         );
         repairedOutputOfCall2 = removeMarkdownCodeBlock(repairedOutputOfCall2);
@@ -2999,6 +3006,8 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     });
     if (!validation.ok && shouldReselectDailySources(validation.issues)) {
         const alternate = selectAlternateDailySources(allUnifiedData, env, selectedContentItems, {
+            dailyFunContentItems,
+            duplicateSourceUrls: getDuplicateDailyTopSourceUrls(dailySummaryMarkdownContent),
             minimumTopItems,
             minimumOpenSourceItems,
             minimumSocialItems,
