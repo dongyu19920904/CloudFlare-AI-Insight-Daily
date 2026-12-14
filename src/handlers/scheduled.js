@@ -143,6 +143,8 @@ import {
 } from '../dailyContentRules.js';
 import { shouldAdoptDailyRepair } from '../dailyRepairPolicy.js';
 import { prefetchDailySourceCategories } from '../dailySourcePrefetch.js';
+import { authorCandidates, fetchDailyAuthors } from '../dailyAuthorFeeds.js';
+import { withOpenAiNote } from '../dailyOpenAiNote.js';
 import {
     buildStandaloneDailyFunPromptInput,
     insertDailyFunSection,
@@ -1444,8 +1446,28 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
             requests: grounded.requests, rows: grounded.rows,
         };
     }
+    // Rank supplementary posts separately so they never raise a quota or displace TOP.
+    let openAiUpdates = [], authorPosts = [];
+    if (options.groundDailyNews && dateStr === getISODate()) {
+        try {
+            const cached = await getFromKV(env.DATA_KV, dateStr + '-daily-authors');
+            const pack = cached || (options.skipSourceCacheWrite ? await fetchDailyAuthors() : null);
+            const { social, updates } = authorCandidates(pack?.items || []);
+            openAiUpdates = updates;
+            const { filteredItems } = filterItemsAgainstPreviousDaily(social, replayItems);
+            const existing = [...selection.selectedContentItems, ...selection.dailyFunContentItems].join('\n').toLowerCase();
+            const fresh = filteredItems.filter(item => !existing.includes('/' + item.authors.slice(1) + '/status/'));
+            if (fresh.length) authorPosts = buildDailyPromptSelection({ socialMedia: fresh }, env).selectedContentItems;
+            debugInfo.dailyAuthorSources = { cached: Boolean(cached), social: authorPosts.length, updates: updates.length, errors: pack?.errors };
+        } catch {
+            debugInfo.dailyAuthorSources = { skipped: true };
+        }
+    }
     return {
         allUnifiedData,
+        authorPosts,
+        openAiUpdates,
+        replayItems,
         previousOpportunityReplaySignals,
         recentOpportunityReplayMemory,
         ...selection,
@@ -1473,7 +1495,8 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     const outputOfCall2System = getSystemPromptSummarizationStepOne(dateStr);
     const sourcePrompt = buildDailyGenerationPromptInput(
         selectedContentItems,
-        options.dailyFunContentItems
+        options.dailyFunContentItems,
+        options.authorPosts
     );
     const shopPrompt = formatDailyShopPromptContext(dailyShopContext);
     const retryInstruction = options.sourceReselection
@@ -2920,6 +2943,9 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         selectionDiagnostics,
         allowedTopGithubProjectUrls,
         allUnifiedData,
+        authorPosts = [],
+        openAiUpdates = [],
+        replayItems = [],
     } = await loadScheduledContext(env, dateStr, debugInfo, {
         preferCachedData: options.preferCachedData !== false,
         applyGithubTopProjectDedupe: true,
@@ -2984,6 +3010,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
             minimumResearchItems,
             minimumIndustryItems,
             minimumTopicSections,
+            authorPosts,
             dailyFunContentItems,
             allowedTopGithubProjectUrls,
             dryRun,
@@ -3097,6 +3124,19 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         console.warn(`[Scheduled][Daily] Optional source media skipped: ${error.message}`);
     }
 
+    const checkFinal = pageMarkdown => validateDailyPublication({
+        summaryText: outputOfCall3, pageMarkdown, minimumTopItems, hardMinimumTopItems,
+        minimumOpenSourceItems, minimumSocialItems, minimumResearchItems, minimumIndustryItems,
+        minimumTopicSections, allowedTopGithubProjectUrls: publicationAllowedTopGithubProjectUrls,
+        enforceTopGithubProjectAllowlist: true,
+    });
+    try {
+        const withNote = withOpenAiNote(dailySummaryMarkdownContent, openAiUpdates, replayItems, checkFinal);
+        debugInfo.dailyOpenAiNoteInserted = withNote !== dailySummaryMarkdownContent;
+        dailySummaryMarkdownContent = withNote;
+    } catch {
+        debugInfo.dailyOpenAiNoteInserted = false;
+    }
     if (dryRun) {
         await reportScheduledProgress(options, 'daily', 'dry-run-complete', 100);
         debugInfo.dailyWouldPublish = true;
@@ -3117,19 +3157,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         );
         debugInfo.telegramImagesArchived = archived.archivedCount;
         if (archived.archivedCount > 0) {
-            const archivedValidation = validateDailyPublication({
-                summaryText: outputOfCall3,
-                pageMarkdown: archived.markdown,
-                minimumTopItems,
-                hardMinimumTopItems,
-                minimumOpenSourceItems,
-                minimumSocialItems,
-                minimumResearchItems,
-                minimumIndustryItems,
-                minimumTopicSections,
-                allowedTopGithubProjectUrls: publicationAllowedTopGithubProjectUrls,
-                enforceTopGithubProjectAllowlist: true,
-            });
+            const archivedValidation = checkFinal(archived.markdown);
             if (archivedValidation.ok) publicationMarkdown = archived.markdown;
             else console.warn(`[Scheduled][Daily] Archived media failed validation; publishing the original daily.`);
         }

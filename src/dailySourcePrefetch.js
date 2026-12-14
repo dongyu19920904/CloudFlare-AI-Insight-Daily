@@ -1,7 +1,8 @@
 import { dataSources, fetchDataByCategory } from './dataFetchers.js';
 import { resolveFoloCookie } from './handlers/foloCookieAdmin.js';
 import { getFromKV, storeInKV } from './kv.js';
-import { setFetchDate } from './helpers.js';
+import { getISODate, setFetchDate } from './helpers.js';
+import { prefetchDailyAuthors } from './dailyAuthorFeeds.js';
 
 export const DAILY_SOURCE_CATEGORIES = ['news', 'project', 'paper', 'socialMedia'];
 
@@ -22,7 +23,12 @@ export async function fetchAndStoreSourceCategory(env, category, dateStr) {
         await storeInKV(env.DATA_KV, key, items);
     }
 
+    // Cron and the per-category recovery endpoint both finish social prefetch here.
+    // Store separately: an optional feed must not replace a successful primary cache.
+    const dailyAuthors = category === 'socialMedia' && dateStr === getISODate()
+        ? await prefetchDailyAuthors(env.DATA_KV, dateStr) : null;
     return {
+        ...(dailyAuthors ? { dailyAuthors } : {}),
         key,
         category,
         date: dateStr,

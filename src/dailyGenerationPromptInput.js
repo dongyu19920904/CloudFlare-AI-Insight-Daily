@@ -252,7 +252,7 @@ export function getDailyPromptItemEventKey(item) {
 
 function selectSupplementalDailySocialItems(
   selectedContentItems,
-  dailyFunContentItems,
+  candidates,
   reservedSocialItems
 ) {
   const needed = Math.max(0, DAILY_SOCIAL_TARGET - reservedSocialItems.length);
@@ -272,7 +272,7 @@ function selectSupplementalDailySocialItems(
   );
   const supplementalItems = [];
 
-  for (const item of (dailyFunContentItems || []).slice(1)) {
+  for (const item of candidates) {
     const normalizedItem = String(item || "").trim();
     if (!normalizedItem || selectedKeys.has(normalizedItem) || isDailyPromptHiddenItem(normalizedItem)) continue;
     if (classifyDailyPromptItem(normalizedItem) !== "socialMedia") continue;
@@ -376,7 +376,7 @@ export function getDailyPromptPlan(selectedContentItems = [], dailyFunContentIte
   const allocation = allocateDailyPromptItems(primaryItems);
   const supplementalSocialItems = selectSupplementalDailySocialItems(
     allSelectedItems,
-    dailyFunContentItems,
+    (dailyFunContentItems || []).slice(1),
     allocation.reserved.socialMedia
   );
   const supplementalTopBackupItems = selectSupplementalDailyTopBackupItems(
@@ -399,9 +399,14 @@ export function getDailyPromptPlan(selectedContentItems = [], dailyFunContentIte
   return { allocation, socialSectionItems, topCandidateItems, dedupeReplacementItems, promotedTopBackupItems, watchOnlyItems };
 }
 
-export function buildDailyGenerationPromptInput(selectedContentItems = [], dailyFunContentItems = []) {
+export function buildDailyGenerationPromptInput(selectedContentItems = [], dailyFunContentItems = [], authorPosts = []) {
   const { allocation, socialSectionItems, topCandidateItems, dedupeReplacementItems, promotedTopBackupItems, watchOnlyItems } =
     getDailyPromptPlan(selectedContentItems, dailyFunContentItems);
+  // Fill spare social slots only after TOP, its backups and the fun pool have been allocated.
+  const extra = authorPosts.length ? selectSupplementalDailySocialItems(
+    [...selectedContentItems, ...dailyFunContentItems], authorPosts, socialSectionItems
+  ) : [];
+  socialSectionItems.push(...extra);
   const { project: projectCount, socialMedia: socialCount, paper: paperCount, news: newsCount } = allocation.counts;
   const openSourceReserve = allocation.reserved.project.length;
   const socialReserve = socialSectionItems.length;
@@ -457,7 +462,9 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     promptParts.push([
       "【社媒精选专用候选素材】",
       `下面 ${socialSectionItems.length} 条原帖已从今日焦点或趣闻候选中移出，只能写进 \`## **◉ 社媒精选**\`。`,
-      "每条候选各写一条，提炼实测、观点或现场信号；不得省略，也不得挪回今日焦点。",
+      extra.length
+        ? "已有候选照常写。末尾 " + extra.length + " 条作者原帖是社媒精选的可选补充，只转述原帖明确写出的实测或观点；重复、缺乏上下文就略过，不当作官方公告，不得挪回今日焦点。"
+        : "每条候选各写一条，提炼实测、观点或现场信号；不得省略，也不得挪回今日焦点。",
       "",
       socialSectionItems
         .map((item, index) => [`社媒候选 ${index + 1}:`, item].join("\n"))
