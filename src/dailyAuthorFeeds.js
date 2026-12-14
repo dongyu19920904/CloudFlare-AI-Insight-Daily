@@ -104,7 +104,7 @@ export async function fetchDailyAuthors(now = Date.now()) {
         ...PEOPLE.map(name => posts.find(p => p.handle === name))].filter(Boolean);
     return Promise.all(selected.map(async post => {
       const link = 'https://twitter.com/' + post.handle + '/status/' + post.id;
-      const raw = await get(post.handle, 'https://publish.twitter.com/oembed?url=' + encodeURIComponent(link) + '&omit_script=true', 24000);
+      const raw = await get(post.handle, 'https://publish.x.com/oembed?url=' + encodeURIComponent(link) + '&omit_script=true', 24000);
       try { return raw && verifiedPost(post, JSON.parse(raw), now); }
       catch { return null; }
     }));

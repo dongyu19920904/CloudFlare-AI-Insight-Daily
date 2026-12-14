@@ -1502,7 +1502,8 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     const retryInstruction = options.sourceReselection
         ? '\n\n本轮已从当天素材池换入新来源。今日焦点必须写满 10 条，每条使用不同的原始来源 URL；新来源用于补足重复或缺失的条目。'
         : '';
-    const outputOfCall2User = `${sourcePrompt}${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}`;
+    const promptSuffix = `${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}`;
+    const outputOfCall2User = sourcePrompt + promptSuffix;
 
     let outputOfCall2 = await generateContentWithTransportFallback(
         dailyBodyGenerationEnv,
@@ -1571,13 +1572,19 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     if (!validation.ok || initialQualityTargetWarnings.length > 0) {
         const initialValidation = validation;
         const repairIssues = [...validation.issues, ...initialQualityTargetWarnings];
+        // A failed draft gets the original source budget on its existing repair attempt.
+        const repairInput = !initialValidation.ok && options.authorPosts?.length
+            ? buildDailyGenerationPromptInput(selectedContentItems, options.dailyFunContentItems) + promptSuffix
+            : outputOfCall2User;
+        const dropExtra = repairInput !== outputOfCall2User;
+        if (dropExtra) debugInfo.dailyAuthorPostsOmittedOnRepair = true;
         console.warn(
             `[Scheduled][Daily] First draft needs repair, retrying: ${repairIssues.join(' | ')}`
         );
         try {
         let repairedOutputOfCall2 = await generateContentWithTransportFallback(
             dailyBodyGenerationEnv,
-            buildDailyRepairPrompt(outputOfCall2User, outputOfCall2, repairIssues, dateStr, selectedContentItems, options.dailyFunContentItems),
+            buildDailyRepairPrompt(repairInput, dropExtra ? '' : outputOfCall2, repairIssues, dateStr, selectedContentItems, options.dailyFunContentItems),
             outputOfCall2System
         );
         repairedOutputOfCall2 = removeMarkdownCodeBlock(repairedOutputOfCall2);

@@ -66,7 +66,7 @@ test('a slow or failed feed never consumes the others: X lookup starts before th
     if (link.includes('grossretention.com')) return new Response('',{status:503});
     if (link.includes('openai.com/news/')) return new Response('<rss></rss>');
     if (link.includes('codexreset-news.com')) return new Response('<a href="'+url+'">not a source</a>');
-    assert.equal(new URL(link).host,'publish.twitter.com');
+    assert.equal(new URL(link).host,'publish.x.com');
     release(new Response('<rss></rss>'));
     return Response.json(data);
   });
@@ -114,6 +114,7 @@ test('an explicit reset points readers to their own plan; does not infer a reset
   const item = {...tibo,description:'We just reset Codex rate limits for Pro.'};
   assert.match(withOpenAiNote(main,[item],[{title:'周额度和五小时窗口'}],valid),/Codex Pro 额度重置.*适用的套餐/);
   assert.equal(withOpenAiNote(main,[item],[{title:'Codex Pro 额度重置'}],valid),main);
+  assert.match(withOpenAiNote(main,[item],[{title:'Codex Plus 额度重置'}],valid),/Codex Pro 额度重置/);
   assert.equal(withOpenAiNote(main,[{...item, description:'3X across all usage.'}],[],valid),main);
 });
 
@@ -139,7 +140,7 @@ test('prefer AI reporting over a newer unrelated post without trusting the index
 test('both prefetch paths share only the optional key; KV failures are non-fatal', async t => {
   t.mock.method(Date, 'now', () => now);
   const calls = t.mock.method(globalThis, 'fetch', async link => {
-    if (link.includes('publish.twitter.com')) return Response.json(data);
+    if (link.includes('publish.x.com')) return Response.json(data);
     return new Response(link.includes('codexreset-news.com') ? '<a href="'+url+'">' : '');
   });
   const day = '2026-12-14';
@@ -163,4 +164,11 @@ test('public newsroom and changelog retain release names and feature labels, not
     description:'# ChatGPT for iOS ### New features - Use **Read Aloud** on completed replies in Cloud tasks.'};
   assert.match(withOpenAiNote(main,[app],[],valid),/Read Aloud/);
   assert.equal(withOpenAiNote(main,[{...app,description:app.description.replace('New features','Bug fixes')}],[],valid),main);
+});
+
+test('ignore retracted updates even when the announcement itself looks valid', () => {
+  for (const description of ['We added ChatGPT voice input. We rolled it back.',
+    'We have paused this. We reset Codex limits.', reply + ' Correction: this was incorrect.']) {
+    assert.equal(withOpenAiNote(main,[{...tibo,description}],[],valid),main);
+  }
 });
