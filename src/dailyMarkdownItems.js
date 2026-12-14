@@ -1,19 +1,26 @@
+export function isDailySourceUrl(url) {
+  if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
 export function extractDailyMarkdownLinks(markdown) {
   const content = String(markdown || "");
 
-  return [...content.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)]
-    .filter((match) => match.index == null || content[match.index - 1] !== "!")
-    .map((match) => ({
-      title: match[1].trim(),
-      url: match[2].trim(),
-    }));
+  return dailyInlineLinkRanges(content)
+    .filter(({ image, url, title }) => !image && title && isDailySourceUrl(url))
+    .map(({ title, url }) => ({ title, url }));
 }
 
 // Parse inline destinations without treating balanced URL parentheses as the end of a link.
 export function dailyInlineLinkRanges(markdown) {
   const text = String(markdown || '');
   const results = [];
-  for (const start of text.matchAll(/!?\[(?:\\[^\r\n]|[^\]\\\r\n])*\]\([ \t]*(?:\r?\n[ \t]*)?/g)) {
+  for (const start of text.matchAll(/!?\[((?:\\[^\r\n]|[^\]\\\r\n])*)\]\([ \t]*(?:\r?\n[ \t]*)?/g)) {
     const from = start.index + start[0].length;
     const rest = text.slice(from);
     let consumed = 0;
@@ -38,21 +45,22 @@ export function dailyInlineLinkRanges(markdown) {
     }
     const tail = rest.slice(consumed).match(/^(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?[ \t]*(?:\r?\n[ \t]*)?\)/);
     if (tail) results.push({ start: start.index, end: from + consumed + tail[0].length,
-      url: url.replace(/\\([()])/g, '$1'), image: start[0].startsWith('!') });
+      title: start[1].trim(), url: url.replace(/\\([()])/g, '$1'), image: start[0].startsWith('!') });
   }
   return results;
 }
 
 function parseDailyItemHeading(rawHeading) {
   const heading = String(rawHeading || "").trim();
-  const linkedHeading = heading.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+  const linkedHeading = heading.startsWith("[") && dailyInlineLinkRanges(heading)[0];
 
-  if (linkedHeading) {
+  if (linkedHeading && linkedHeading.start === 0 && linkedHeading.end === heading.length &&
+      linkedHeading.title && isDailySourceUrl(linkedHeading.url)) {
     return {
-      title: linkedHeading[1].trim(),
+      title: linkedHeading.title,
       headingLink: {
-        title: linkedHeading[1].trim(),
-        url: linkedHeading[2].trim(),
+        title: linkedHeading.title,
+        url: linkedHeading.url,
       },
     };
   }

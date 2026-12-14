@@ -1,5 +1,6 @@
 import { normalizeMarkdownMediaUrl, stripHtml } from "./helpers.js";
 import { isUsableDailyMediaUrl } from "./dailySectionSanitizer.js";
+import { isDailySourceUrl } from "./dailyMarkdownItems.js";
 import { normalizeGithubProjectUrl } from "./githubTopProjectDedupe.js";
 import { isOfficialAccountOpportunityUrl } from "./accountOpportunityUtils.js";
 import { extractTelegramDailyImageCandidate } from "./dailyTelegramImageArchive.js";
@@ -743,7 +744,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (getDailyPublisherKey(item) !== 'creators:qiaomu-guizang'
         && knownCreatorFingerprints.has(dailySocialContentFingerprint(item))) continue;
       const candidate = buildDailyPromptCandidate(item);
-      if (!candidate) continue;
+      if (!candidate || !isDailySourceUrl(candidate.url)) continue;
       if (excludedSourceUrls.has(normalizeReplayUrl(candidate.url))) continue;
       if (candidate.sourceType === "project" && !candidate.isDailyTrendingProject) continue;
       if (candidate.sourceType !== "project" && normalizeGithubProjectUrl(candidate.url)) continue;

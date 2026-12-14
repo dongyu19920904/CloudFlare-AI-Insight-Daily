@@ -5,6 +5,12 @@ function getPromptSourceUrl(item) {
   return /^Url:\s*(https?:\/\/\S+)/im.exec(String(item || ''))?.[1] || '';
 }
 
+export function shouldReselectDailySources(issues) {
+  return issues.some(issue =>
+    /Daily (?:top items are insufficient|TOP reuses|primary sections reuse|TOP items must contain an original source link|TOP GitHub project must come from)/i.test(issue)
+  );
+}
+
 export function selectAlternateDailySources(allUnifiedData, env, selectedContentItems, requirements = {}) {
   const originalUrls = new Set(selectedContentItems.map(getPromptSourceUrl).filter(Boolean));
 

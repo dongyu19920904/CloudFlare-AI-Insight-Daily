@@ -624,10 +624,11 @@ export function ensureUniqueDailyTopSources(markdown) {
   }
 
   const promoted = promotionCandidates.slice(0, duplicateCount);
+  // Rebuilding from the plain title loses the only citation in legacy linked headings.
   const rebuiltBlocks = [
-    ...keptItems.map((item) => ({ title: item.title, body: item.body.trim() })),
-    ...promoted.map((item) => ({ title: item.title, body: item.body })),
-  ].map((item, index) => `### ${index + 1}. ${item.title}\n\n${item.body}`.trim());
+    ...keptItems.map((item, index) => item.block.trim().replace(/^###\s+\d+\./, `### ${index + 1}.`)),
+    ...promoted.map((item, index) => `### ${keptItems.length + index + 1}. ${item.title}\n\n${item.body}`.trim()),
+  ];
 
   let output = content;
   for (const candidate of promoted) {

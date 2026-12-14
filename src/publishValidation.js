@@ -436,8 +436,9 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
     issues.push("Daily top items must use numbered headings");
   }
 
-  if (topItems.some((item) => !item.url)) {
-    issues.push("Daily TOP items must contain an original source link");
+  const missingSources = topItems.filter(item => !item.url).map(item => item.number);
+  if (missingSources.length) {
+    issues.push("Daily TOP items must contain an original source link: #" + missingSources.join(", #"));
   }
 
   topItems.forEach((item, index) => {
@@ -484,13 +485,14 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
   }
 
   if (enforceTopGithubProjectAllowlist) {
-    const disallowedGithubTopProject = topItems.some((item) => {
+    const disallowedGithubTopProjects = topItems.filter((item) => {
       const urlKey = normalizeGithubProjectUrl(item.url);
       if (!urlKey) return false;
       return !allowedTopGithubProjectKeys.has(urlKey);
     });
-    if (disallowedGithubTopProject) {
-      issues.push("Daily TOP GitHub project must come from today's GitHub Trending Daily candidates");
+    if (disallowedGithubTopProjects.length) {
+      issues.push("Daily TOP GitHub project must come from today's GitHub Trending Daily candidates: #" +
+        disallowedGithubTopProjects.map(item => item.number).join(", #"));
     }
   }
 

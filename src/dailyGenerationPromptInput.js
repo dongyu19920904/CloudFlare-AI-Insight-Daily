@@ -6,6 +6,7 @@ import {
   DAILY_TOP_TARGET,
 } from "./dailyContentRules.js";
 import { isMajorDailyProductUpdate, promptItemEditorialData } from './dailyEditorialSignals.js';
+import { isDailySourceUrl } from './dailyMarkdownItems.js';
 
 function isDailyWelfarePromptItem(item) {
   const text = String(item || "");
@@ -173,12 +174,12 @@ function allocateDailyPromptItems(items = []) {
 }
 
 function getDailyPromptItemUrl(item) {
-  return String(item || "").match(/^Url:\s*(https?:\/\/\S+)/im)?.[1]?.trim().toLowerCase() || "";
+  const url = String(item || "").match(/^Url:[ \t]*(.*)$/im)?.[1]?.trim() || "";
+  return isDailySourceUrl(url) ? url.toLowerCase() : "";
 }
 
 function dedupeDailyPromptItemsByUrl(items = []) {
   const seenUrls = new Set();
-  const seenUnlinkedItems = new Set();
   const seenEventKeys = new Set();
   const officialEvents = new Set(
     (items || []).filter(isOfficialDailyModelLaunch).map(getDailyPromptItemEventKey).filter(Boolean)
@@ -198,15 +199,8 @@ function dedupeDailyPromptItemsByUrl(items = []) {
     if (eventKey && seenEventKeys.has(eventKey)) return false;
 
     const url = getDailyPromptItemUrl(normalizedItem);
-    if (url) {
-      if (seenUrls.has(url)) return false;
-      seenUrls.add(url);
-      if (eventKey) seenEventKeys.add(eventKey);
-      return true;
-    }
-
-    if (seenUnlinkedItems.has(normalizedItem)) return false;
-    seenUnlinkedItems.add(normalizedItem);
+    if (!url || seenUrls.has(url)) return false;
+    seenUrls.add(url);
     if (eventKey) seenEventKeys.add(eventKey);
     return true;
   });
@@ -287,13 +281,13 @@ function selectSupplementalDailySocialItems(
     const fingerprint = getDailySocialFingerprint(normalizedItem);
     const eventKey = getDailyPromptItemEventKey(normalizedItem);
     if (
-      (url && seenUrls.has(url)) ||
+      !url || seenUrls.has(url) ||
       (fingerprint && seenFingerprints.has(fingerprint)) ||
       (eventKey && seenEventKeys.has(eventKey))
     ) continue;
 
     supplementalItems.push(normalizedItem);
-    if (url) seenUrls.add(url);
+    seenUrls.add(url);
     if (fingerprint) seenFingerprints.add(fingerprint);
     if (eventKey) seenEventKeys.add(eventKey);
     if (supplementalItems.length >= needed) break;
@@ -339,13 +333,13 @@ function selectSupplementalDailyTopBackupItems(
     const fingerprint = getDailyPromptItemFingerprint(normalizedItem);
     const eventKey = getDailyPromptItemEventKey(normalizedItem);
     if (
-      (url && seenUrls.has(url)) ||
+      !url || seenUrls.has(url) ||
       (fingerprint && seenFingerprints.has(fingerprint)) ||
       (eventKey && seenEventKeys.has(eventKey))
     ) continue;
 
     backupItems.push(normalizedItem);
-    if (url) seenUrls.add(url);
+    seenUrls.add(url);
     if (fingerprint) seenFingerprints.add(fingerprint);
     if (eventKey) seenEventKeys.add(eventKey);
     if (backupItems.length >= limit + 1) break;
@@ -425,7 +419,8 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
   const { project: projectCount, socialMedia: socialCount, paper: paperCount, news: newsCount } = allocation.counts;
   const openSourceReserve = allocation.reserved.project.length;
   const socialReserve = socialSectionItems.length;
-  const socialTopLimit = Math.max(0, socialCount - allocation.reserved.socialMedia.length);
+  const socialTopLimit = Math.min(DAILY_TOP_TARGET, [...topCandidateItems, ...dedupeReplacementItems]
+    .filter(item => classifyDailyPromptItem(item) === "socialMedia").length);
   const sectionBudget = [
     "【栏目候选预算】",
     `本次主素材共有：新闻 ${newsCount} 条、GitHub 当日日榜项目 ${projectCount} 个、社媒原帖 ${socialCount} 条、论文 ${paperCount} 篇。`,
@@ -437,6 +432,7 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     `在完成以上预留后，再从剩余候选中写满今日焦点 TOP ${DAILY_TOP_TARGET}；不得重复使用同一事件。`,
     `TOP 候选已经过程序化 AI 相关性筛选；如果其中仍有明显泛生活内容，只能用去重替换素材替换。明确 TOP 候选达到 ${DAILY_TOP_TARGET} 条时必须逐条写满 ${DAILY_TOP_TARGET} 条，不得凭主观判断自行减为 6-9 条；只有明确候选确实不足时才按实际数量输出，且不得挪用专用区素材凑数。`,
     "候选编号、筛选数量、淘汰原因和补位过程只用于内部选择，绝不能写进最终正文。TOP 按下面给出的候选顺序写，不要把尾部的个人体验或小工具提升为第一条；替换素材放在被替换的位置。",
+    "每条焦点正文必须把该候选的 Url 字段原样写进 [关键事实](原始地址)。摘要内提及的仓库、引用帖、图片不能代替该字段；换素材时正文和链接一起换。",
   ].join("\n");
   const numberedTopCandidates = topCandidateItems
     .map((item, index) => [`TOP 候选 ${index + 1}:`, item].join("\n"))
