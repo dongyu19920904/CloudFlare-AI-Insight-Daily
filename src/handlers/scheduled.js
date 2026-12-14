@@ -1503,7 +1503,12 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     const retryInstruction = options.sourceReselection
         ? '\n\n本轮已从当天素材池换入新来源。今日焦点必须写满 10 条，每条使用不同的原始来源 URL；新来源用于补足重复或缺失的条目。'
         : '';
-    const promptSuffix = `${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}`;
+    const finalSourceCheck = [
+        '成稿前对照每条原帖：谁做的动作就写谁。作者用工具，不是工具代替作者生活、测试或下判断。',
+        '保留“可能、估计、自述”等限定词和数字所属周期，不确定就略去数字。复核代码不代表证实全部结论，个人感受不改写成最高、最快或排名。',
+        '每句只说一件事，长句在数字或转折前断开。链接圈住一个具体动作，不重复标题；每条另挑两个短关键词加粗。只输出正文。',
+    ].join('\n');
+    const promptSuffix = `${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}\n\n${finalSourceCheck}`;
     const outputOfCall2User = sourcePrompt + promptSuffix;
 
     let outputOfCall2 = await generateContentWithTransportFallback(
@@ -1675,7 +1680,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
             try {
                 let standaloneDailyFunSection = await generateContentWithTransportFallback(
                     env,
-                    standaloneDailyFunPrompt,
+                    standaloneDailyFunPrompt + '\n\n开头直接写当事人自述的第一个已知动作。没有明确委托就不要写“让 AI 帮忙做某事”；只链接候选 Url，不用镜像。包袱放在结尾，别给原帖补前情。',
                     getStandaloneDailyFunSystemPrompt()
                 );
                 const rawDailyFunSection = standaloneDailyFunSection;
