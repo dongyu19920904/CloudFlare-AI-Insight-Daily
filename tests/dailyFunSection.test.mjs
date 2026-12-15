@@ -56,6 +56,10 @@ test("standalone story must cite its own candidate, not a borrowed link or a mad
   assert.equal(normalizeStandaloneDailyFunSection(section, candidates), "## **😄 AI趣闻**\n\n" + section);
   assert.equal(normalizeStandaloneDailyFunSection(section.replace("status/7", "status/8"), candidates), "");
   assert.equal(normalizeStandaloneDailyFunSection(section + " [镜像](https://example.org/post)", candidates), "");
+  const quote = "\n作者原话：我决定发一个帖子，给佬友们看看效果。";
+  const original = [candidates[0] + "\nContent: 我决定发一个帖子，给佬友们看看效果。"];
+  assert.ok(normalizeStandaloneDailyFunSection(section + quote, original));
+  assert.equal(normalizeStandaloneDailyFunSection(section + "\n作者原话：我决定发帖给大家看看。", original), "");
   assert.deepEqual(selectStandaloneDailyFunCandidates(section, candidates), []);
 });
 

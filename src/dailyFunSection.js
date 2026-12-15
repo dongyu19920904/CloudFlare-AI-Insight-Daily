@@ -108,8 +108,8 @@ export function buildStandaloneDailyFunPromptInput(dateStr, candidateItems = [])
       .map((item, index) => [`候选 ${index + 1}:`, item].join("\n"))
       .join("\n\n------\n\n"),
     "",
-    "交稿前默读一遍：正文约 90 字，三四句短话。只写一件事，删掉规格清单、横评和与笑点无关的耗时。用候选 Url 链接前半段的动作；末句只留包袱，不放链接。",
-    "检查收尾：如果最后一句还在说‘这就是原因’或‘于是他决定…’，那只是把经过说完了。换成一句能让人回过味的短评。例如讲自动回复，‘两人都开了自动回复’是事实，‘俩人都下班了，邮件还在加班。’才是笑点。只学转折，别套用示例。",
+    "只交一则约 90 字的小故事。标题写起因；首句用候选 Url 链接那个动作。跳过规格和横评，转述一个意外后果，不引用原话。末句只留包袱，不放链接。",
+    "例如：两人都开了自动回复。俩人都下班了，邮件还在加班。学它换个主角的写法，不照抄。收尾那句话，得是原帖没说过、读者听了又觉得在理的玩笑。",
   ].join("\n");
 }
 
@@ -129,9 +129,16 @@ export function normalizeStandaloneDailyFunSection(markdown, candidates) {
   if (!section) return "";
 
   if (candidates) {
-    const allowed = new Set(candidates.map(item => normalizeCandidateUrl(getCandidateUrl(item))));
     const links = extractDailyMarkdownLinks(section);
-    if (links.length !== 1 || !allowed.has(normalizeCandidateUrl(links[0].url))) return "";
+    if (links.length !== 1) return "";
+    const url = normalizeCandidateUrl(links[0].url);
+    const source = candidates.find(item => normalizeCandidateUrl(getCandidateUrl(item)) === url);
+    if (!source) return "";
+    // A paraphrase labelled as verbatim is not a source quote.
+    for (const match of section.matchAll(/原话(?:是)?[：:]\s*([^\n]+)/g)) {
+      const quote = match[1].replace(/\*\*/g, "").trim().replace(/^[“「"]|[”」"]。?$/g, "");
+      if (!quote || !source.includes(quote)) return "";
+    }
   }
 
   const sourceLinks = [...section.matchAll(/\[[^\]]+\]\(https?:\/\/[^)]+\)/g)]
