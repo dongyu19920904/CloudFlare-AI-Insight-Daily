@@ -9,6 +9,55 @@ import {
   selectStandaloneDailyFunCandidates,
 } from "../src/dailyFunSection.js";
 import { getSystemPromptSummarizationStepOne } from "../src/prompt/summarizationPromptStepZero.js";
+import { buildDailyPromptSelection } from "../src/dailyPromptSelection.js";
+
+test("an unused first-person story survives when TOP borrows both fun candidates", () => {
+  const used = [
+    "https://x.com/sama/status/2132515465570419164",
+    "https://www.bestblogs.dev/en/status/2132507931153490419",
+  ];
+  const draft = used.map(url => "[今天的更新](" + url + ")").join("\n");
+  const borrowed = used.map(url => "News Title: 模型更新\nUrl: " + url);
+  const story = {
+    type: "news", source: "Linux.do", url: "https://linux.do/t/topic/3361460",
+    title: "DeepSekk-V4.1-Flash-1214 鹈鹕测试 VS 1212发布的GPT-6.3-ASTRA",
+    description: "用HTM画鹈鹕骑自行车的动画。DeepSeek Harness 消耗时间：37分21秒，消耗余额：3.20 RMB。笑死了，就是因为它消耗了我三块钱测试，我决定发一个帖子，给佬友们看看效果。",
+  };
+  const { standaloneFunStories } = buildDailyPromptSelection({ news: [
+    story,
+    { ...story, url: "https://example.org/release", description: "开发者发布了新版本。" },
+    { ...story, url: "https://example.org/promo", details: { lowEvidenceAiWorkflowPitch: true } },
+  ] });
+  assert.deepEqual(selectStandaloneDailyFunCandidates(draft, borrowed), []);
+  const fresh = selectStandaloneDailyFunCandidates(draft, [...standaloneFunStories, ...borrowed]);
+  assert.equal(fresh.length, 1);
+  assert.ok(fresh[0].includes(story.url));
+  assert.match(fresh[0], /3\.20 RMB/);
+  assert.deepEqual(selectStandaloneDailyFunCandidates(draft + "\n[另一个帖子](https://linux.do/t/topic/1)", fresh), []);
+});
+
+test("standalone pool rejects the same experiment syndicated across sites, not a different use of the model", () => {
+  const title = "开发者用 DeepSeek 画一只骑自行车的鹈鹕";
+  const original = "News Title: " + title + "\nUrl: https://linux.do/t/topic/1";
+  const draft = "### 1. 谁买的自行车？\n[实验过程](https://example.org/test)";
+  const used = "Title: " + title + "\nUrl: https://example.org/test";
+  const other = "Title: DeepSeek 替程序员给咖啡机排班\nUrl: https://x.com/dev/status/5";
+  assert.deepEqual(selectStandaloneDailyFunCandidates(draft, [original, other], 5, [used]), [other]);
+  assert.deepEqual(selectStandaloneDailyFunCandidates("### " + title, [original]), []);
+
+  const same = "\nContent: " + "我把动图发给同事，结果他们都在找自行车的脚蹬。".repeat(5);
+  const crossPost = "Title: 看看这个实验\nUrl: https://t.me/demo/8" + same;
+  assert.deepEqual(selectStandaloneDailyFunCandidates("[案例](https://x.com/dev/status/5)", [crossPost], 5, [other + same]), []);
+});
+
+test("standalone story must cite its own candidate, not a borrowed link or a made-up URL", () => {
+  const section = "### 暂停键离谁最近？\n[折纸视频](https://x.com/dev/status/7)";
+  const candidates = ["Url: https://twitter.com/dev/status/7?s=20"];
+  assert.equal(normalizeStandaloneDailyFunSection(section, candidates), "## **😄 AI趣闻**\n\n" + section);
+  assert.equal(normalizeStandaloneDailyFunSection(section.replace("status/7", "status/8"), candidates), "");
+  assert.equal(normalizeStandaloneDailyFunSection(section + " [镜像](https://example.org/post)", candidates), "");
+  assert.deepEqual(selectStandaloneDailyFunCandidates(section, candidates), []);
+});
 
 test("selectStandaloneDailyFunCandidates excludes sources used in the published page", () => {
   const publishedMarkdown = [

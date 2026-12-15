@@ -1665,11 +1665,12 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     }
 
     const funStatsBeforeStandaloneGeneration = getDailyFunSectionStats(dailySummaryMarkdownContent);
-    if (validation.ok && hasDedicatedDailyFunCandidates && !funStatsBeforeStandaloneGeneration.present) {
+    if (validation.ok && !funStatsBeforeStandaloneGeneration.present) {
         const standaloneDailyFunCandidates = selectStandaloneDailyFunCandidates(
             dailySummaryMarkdownContent,
-            options.dailyFunContentItems,
-            5
+            [...(options.standaloneFunStories || []), ...(options.dailyFunContentItems || [])],
+            5,
+            [...selectedContentItems, ...(options.authorPosts || [])]
         );
         const standaloneDailyFunPrompt = buildStandaloneDailyFunPromptInput(dateStr, standaloneDailyFunCandidates);
 
@@ -1685,7 +1686,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
                 );
                 const rawDailyFunSection = standaloneDailyFunSection;
                 standaloneDailyFunSection = removeMarkdownCodeBlock(standaloneDailyFunSection);
-                standaloneDailyFunSection = normalizeStandaloneDailyFunSection(standaloneDailyFunSection);
+                standaloneDailyFunSection = normalizeStandaloneDailyFunSection(standaloneDailyFunSection, standaloneDailyFunCandidates);
 
                 debugInfo.dailyFunSeparateGenerationValid = Boolean(standaloneDailyFunSection);
                 if (!standaloneDailyFunSection && options.dryRun) {
@@ -2949,6 +2950,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     const {
         selectedContentItems,
         dailyFunContentItems,
+        standaloneFunStories,
         mediaCandidates,
         telegramImageCandidates,
         totalCandidateCount,
@@ -3025,6 +3027,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
             minimumTopicSections,
             authorPosts,
             dailyFunContentItems,
+            standaloneFunStories,
             allowedTopGithubProjectUrls,
             dryRun,
         }
@@ -3079,6 +3082,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
                         minimumIndustryItems,
                         minimumTopicSections,
                         dailyFunContentItems: alternate.dailyFunContentItems,
+                        standaloneFunStories: alternate.standaloneFunStories,
                         allowedTopGithubProjectUrls: alternate.allowedTopGithubProjectUrls,
                         sourceReselection: true,
                         dryRun,

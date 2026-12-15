@@ -1,10 +1,12 @@
 import { extractDailyMarkdownLinks } from "./dailyMarkdownItems.js";
+import { getDailyPublisherKey, isSameDailyPromptEventTitle } from "./dailyPromptSelection.js";
+import { dailySocialContentFingerprint } from "./dailyEditorialSignals.js";
 
 export const DAILY_FUN_WRITING_GUIDANCE = [
   "正文建议 80-120 个可见字符，按 Hook -> What -> Punchline 写：先让读者看见具体动作，交代反常结果，最后顺着同一个物件或动作轻轻一抖，不解释笑点。来源链接文字用 8-18 字的短语，不把整句实测结果塞进链接。",
-  "首句用日常说法让读者看见场景，不从型号、版本或一串参数开场。结尾落在熟悉的动作或小处境，不以算法进步、行业影响之类的技术总结收尾。",
+  "像午饭时给同事讲件小事。标题留个悬念，别先把结局说完。开头写人想省哪一步、手上正忙什么；中间让事情拐个弯；末句用一句短话接回开头，最好最后几个字才露出反差。别用‘没想到的是’报幕，也别劝人去试。",
   "只留支撑反差的两三个真实细节；用已发生的动作和实测结果讲故事，不追加评级推算、理论性能或假想人物对决，再花半段解释限制。把技术名词换成读者能看懂的话，不把实验摘要搬进趣闻。",
-  "示范只学叙述，不挪用事实或每天套同一句结尾：一台老电脑只有 64 MB 内存，换上适配后的现代棋引擎，和新电脑上的老引擎下了 100 局，赢了 78 局。想拿电脑太老当换机理由，还得先问问软件答不答应。别的素材要找它自己的具体反差。",
+  "示范只学叙述，不挪用事实或每天套同一句结尾：一台老电脑，内存才 64 MB。给它装上适配的新棋引擎，对面那台新电脑还用老引擎。下了 100 局，老电脑赢了 78 局。这下换电脑的申请，得重写了。",
   "笑点来自真实事情的错位，可以用明确的调侃或比喻，不编造人物对白、心理或实际胜负。没有使用的推算结论不必展开；用到估计、外推、传闻时保留相应边界。",
   "只写素材中实际发生的细节，不补风扇声、表情、房间摆设等未经记录的现场，不把猜测写成经历。",
   "正文用 `**...**` 标出 2-4 个产品名、真实动作、关键数字或反常结果；每处 2-12 个字符，不能整句加粗。",
@@ -22,6 +24,7 @@ function normalizeCandidateUrl(url) {
     parsed.hash = "";
     parsed.hostname = parsed.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
     if (parsed.hostname === "twitter.com") parsed.hostname = "x.com";
+    if (parsed.hostname === "x.com" && /\/status\/\d+/.test(parsed.pathname)) parsed.search = "";
     parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
     return parsed.href.toLowerCase();
   } catch {
@@ -33,16 +36,28 @@ function getCandidateUrl(item) {
   return String(item || "").match(/^(?:Url|URL):\s*(https?:\/\/\S+)/im)?.[1]?.trim() || "";
 }
 
+function storyIdentity(text) {
+  const url = getCandidateUrl(text);
+  const title = text.match(/^(?:News Title|Title):[ \t]*(.+)$/im)?.[1];
+  const plainText = text.match(/^Content(?: Summary)?:[ \t]*(.+)$/im)?.[1];
+  return { title, fingerprint: dailySocialContentFingerprint({ url, plainText }) };
+}
+
 export function selectStandaloneDailyFunCandidates(
   publishedDailyMarkdown = "",
   dailyFunContentItems = [],
   limit = 5,
+  primaryItems = [],
 ) {
-  const publishedSourceUrls = new Set(
-    extractDailyMarkdownLinks(publishedDailyMarkdown)
-      .map((link) => normalizeCandidateUrl(link.url))
-      .filter(Boolean),
-  );
+  const links = extractDailyMarkdownLinks(publishedDailyMarkdown);
+  const publishedSourceUrls = new Set(links.map(link => normalizeCandidateUrl(link.url)));
+  const publishedAuthors = new Set(links.map(getDailyPublisherKey));
+  // Compare the original stories behind published links as well as rewritten headings.
+  // A model release and a user's experiment can share a model name, not an event.
+  const publishedStories = [...primaryItems, ...dailyFunContentItems]
+    .filter(item => publishedSourceUrls.has(normalizeCandidateUrl(getCandidateUrl(item))))
+    .map(storyIdentity);
+  const headings = [...publishedDailyMarkdown.matchAll(/^###\s+(?:\d+\.\s*)?(.+)$/gm)].map(m => m[1]);
   const seen = new Set();
   const candidates = [];
 
@@ -50,12 +65,17 @@ export function selectStandaloneDailyFunCandidates(
     const normalized = normalizeCandidateText(item);
     const candidateUrl = normalizeCandidateUrl(getCandidateUrl(normalized));
     if (
-      !normalized ||
-      seen.has(normalized) ||
-      (candidateUrl && publishedSourceUrls.has(candidateUrl))
+      !candidateUrl || seen.has(candidateUrl) ||
+      publishedSourceUrls.has(candidateUrl) ||
+      publishedAuthors.has(getDailyPublisherKey({ url: candidateUrl }))
     ) continue;
 
-    seen.add(normalized);
+    const { title, fingerprint } = storyIdentity(normalized);
+    if (headings.some(heading => isSameDailyPromptEventTitle(title, heading)) ||
+        publishedStories.some(story => (fingerprint && fingerprint === story.fingerprint) ||
+          isSameDailyPromptEventTitle(title, story.title))) continue;
+
+    seen.add(candidateUrl);
     candidates.push(normalized);
     if (candidates.length >= limit) break;
   }
@@ -70,7 +90,7 @@ export function buildStandaloneDailyFunPromptInput(dateStr, candidateItems = [])
   return [
     `你只负责为 ${dateStr} 的 AI日报生成一个栏目：\`## **😄 AI趣闻**\`。`,
     "这是一次独立生成，不要输出日报其它栏目，不要输出解释。",
-    "必须从下面候选里选 1 条。标题要二次创作并使用纯文本，不能照搬来源标题，也不能加入链接；原始来源链接必须放在正文的真实细节附近。",
+    "只选一件人做了什么、结果哪里出乎意料的小事。优先当事人的自嘲、笨办法或意外收获，不选发布通稿和跑分。标题要二次创作并使用纯文本，不能照搬来源标题，也不能加入链接；原始来源链接必须放在正文的真实细节附近。",
     "链接文字必须是句子里自然成立的事实短语，说明这个原帖具体展示了什么；不要只写‘实测推文’‘原帖’‘来源’或‘详情’。",
     DAILY_FUN_WRITING_GUIDANCE,
     "语境要像 2026 年中文互联网，面向 90 后、00 后 AI 爱好者和程序员；可以借鉴马三立相声的铺垫、错位和冷面包袱结构，但不要模仿口音、台词或固定段子。",
@@ -90,7 +110,7 @@ export function buildStandaloneDailyFunPromptInput(dateStr, candidateItems = [])
   ].join("\n");
 }
 
-export function normalizeStandaloneDailyFunSection(markdown) {
+export function normalizeStandaloneDailyFunSection(markdown, candidates) {
   const content = String(markdown || "").trim();
   if (!content) return "";
 
@@ -104,6 +124,12 @@ export function normalizeStandaloneDailyFunSection(markdown) {
   }
 
   if (!section) return "";
+
+  if (candidates) {
+    const allowed = new Set(candidates.map(item => normalizeCandidateUrl(getCandidateUrl(item))));
+    const links = extractDailyMarkdownLinks(section);
+    if (links.length !== 1 || !allowed.has(normalizeCandidateUrl(links[0].url))) return "";
+  }
 
   const sourceLinks = [...section.matchAll(/\[[^\]]+\]\(https?:\/\/[^)]+\)/g)]
     .filter((match) => match.index == null || section[match.index - 1] !== "!");

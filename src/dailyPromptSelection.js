@@ -191,7 +191,7 @@ function isSimilarReplayTitle(currentTitle, previousTitle) {
   return strongOverlap.length >= 2 || (overlap.length >= 3 && overlap.length / minTokenCount >= 0.6);
 }
 
-function isSameDailyPromptEventTitle(currentTitle, previousTitle) {
+export function isSameDailyPromptEventTitle(currentTitle, previousTitle) {
   const normalizedCurrent = normalizeReplayTitle(currentTitle);
   const normalizedPrevious = normalizeReplayTitle(previousTitle);
   if (!normalizedCurrent || !normalizedPrevious) return false;
@@ -333,6 +333,22 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
       }
       return selected;
     }, []);
+}
+
+// Only the standalone writer sees these stories. TOP may borrow the regular
+// fun candidates, and its entity cap can hide a different, hands-on anecdote.
+function collectStandaloneFunStories(buckets) {
+  return ["socialMedia", "news"].flatMap(type => buckets.get(type) || [])
+    .filter(item => {
+      if (item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
+          item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
+      const story = item.plainText;
+      return story.length >= 35 &&
+        /我|自己|同事|朋友|网友|用户|程序员|开发者|\b(?:I|my|we)\b/i.test(story) &&
+        /笑死|没想到|没料到|结果却|结果它|居然|竟然|反倒|反而|哭笑不得|翻车|尴尬|乌龙|阴差阳错|本来.{1,40}结果|原以为|turns out|instead of|ended up/i.test(story);
+    })
+    .sort((a, b) => scoreDailyFunCandidate(b) - scoreDailyFunCandidate(a))
+    .map(item => item.itemText);
 }
 
 function summarizeDailyFunCandidate(candidate, selectedCandidates, reservedDailyFunCandidate) {
@@ -1001,6 +1017,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
     selectedContentItems: orderedSelectedCandidates.map((candidate) => candidate.itemText),
     allowedTopGithubProjectUrls,
     dailyFunContentItems: dailyFunCandidates.map((candidate) => candidate.itemText),
+    standaloneFunStories: collectStandaloneFunStories(buckets),
     mediaCandidates,
     telegramImageCandidates,
     itemsWithMedia,
