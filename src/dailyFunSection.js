@@ -54,7 +54,7 @@ export function selectStandaloneDailyFunCandidates(
   const publishedAuthors = new Set(links.map(getDailyPublisherKey));
   // Compare the original stories behind published links as well as rewritten headings.
   // A model release and a user's experiment can share a model name, not an event.
-  const publishedStories = [...primaryItems, ...dailyFunContentItems]
+  const publishedStories = [...(primaryItems || []), ...(dailyFunContentItems || [])]
     .filter(item => publishedSourceUrls.has(normalizeCandidateUrl(getCandidateUrl(item))))
     .map(storyIdentity);
   const headings = [...publishedDailyMarkdown.matchAll(/^###\s+(?:\d+\.\s*)?(.+)$/gm)].map(m => m[1]);
@@ -107,6 +107,8 @@ export function buildStandaloneDailyFunPromptInput(dateStr, candidateItems = [])
     candidates
       .map((item, index) => [`候选 ${index + 1}:`, item].join("\n"))
       .join("\n\n------\n\n"),
+    "",
+    "交稿前默读一遍：正文约 90 字，三四句短话。数字只在好笑时留一个，加粗两处。把候选 Url 藏在前半段的动作里；末句只留包袱，不放链接。标题和铺垫要是抢先说破，删掉那半句再交稿。",
   ].join("\n");
 }
 

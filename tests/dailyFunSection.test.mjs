@@ -105,6 +105,7 @@ test("buildStandaloneDailyFunPromptInput asks only for the AI fun section", () =
   assert.match(prompt, /原始来源链接必须放在正文/);
   assert.match(prompt, /句子里自然成立的事实短语/);
   assert.match(prompt, /### 二次创作短标题/);
+  assert.ok(prompt.indexOf("末句只留包袱") > prompt.indexOf("https://x.com/dev/status/2"));
   assert.match(prompt, /标出 2-4 个产品名、真实动作、关键数字或反常结果/);
   assert.match(prompt, /https:\/\/x\.com\/dev\/status\/2/);
 });

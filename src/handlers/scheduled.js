@@ -742,9 +742,8 @@ function getStandaloneDailyFunSystemPrompt() {
     return [
         "你是 AI日报的中文编辑，只写真实来源驱动的 AI趣闻栏目。",
         "不要编造新闻，不要写兜底内容，不要解释生成过程。",
-        "个人经历先写谁自述了什么。原帖没交代的任务、权限、对话和动机一律不补；没提及不等于没发生。笑点可以用比喻，不能替当事人补台词。",
-        "从原文已发生的动作和实测结果找一个反差，像讲一件有意思的小事，不写成实验摘要。用两三个细节铺垫，收尾接住同一件事，读者看懂就停，不解释包袱。",
-        "不为凑趣闻追加估计、外推或反事实，再花半段解释限制；确实必须使用这些结论时保留边界，不能把评级数字写成实际交手胜负。",
+        "先在心里挑出原帖最逗的后果，把它藏到最后一句。标题只写起因。删掉最后一句，读者应该还猜不到结局。笑点只说一次。",
+        "用第三人称讲原帖里一个人、一件事。别复述测试过程、排列参数或比较第二款产品。原帖没交代的任务、权限、台词和动机一律不补，调侃不能冒充当事人原话。",
         "输出必须是 Markdown；如果写不出合格栏目，就输出空字符串。",
     ].join('\n');
 }
@@ -1681,7 +1680,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
             try {
                 let standaloneDailyFunSection = await generateContentWithTransportFallback(
                     env,
-                    standaloneDailyFunPrompt + '\n\n开头直接写当事人自述的第一个已知动作。没有明确委托就不要写“让 AI 帮忙做某事”；只链接候选 Url，不用镜像。包袱放在结尾，别给原帖补前情。',
+                    standaloneDailyFunPrompt,
                     getStandaloneDailyFunSystemPrompt()
                 );
                 const rawDailyFunSection = standaloneDailyFunSection;
