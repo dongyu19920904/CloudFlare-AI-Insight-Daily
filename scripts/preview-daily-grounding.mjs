@@ -102,6 +102,14 @@ try {
 } finally { globalThis.fetch = originalFetch; }
 await writeFile(`${dir}/preview.md`, debug.dailyPreviewMarkdown || '');
 await writeFile(`${dir}/report.json`, JSON.stringify({ published: false, sourceCacheAccess, modelCalls, debug }, null, 2));
+if (debug.dailyPreviewMarkdown) {
+  try {
+    const { report } = await import('./daily-copydesk.mjs');
+    await writeFile(`${dir}/copydesk.md`, report(debug.dailyPreviewMarkdown));
+  } catch (error) {
+    console.warn('Optional copydesk report unavailable:', error.message);
+  }
+}
 console.log(JSON.stringify({ published: false, modelCalls, wouldPublish: debug.dailyWouldPublish,
   grounding: debug.dailyArticleGrounding, issues: debug.dailyValidationIssues }, null, 2));
 if (!debug.dailyWouldPublish) throw new Error('Full daily dry-run did not pass existing validation');

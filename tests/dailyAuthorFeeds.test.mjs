@@ -34,15 +34,15 @@ test('post identity requires both the X account and exact post ID, not just an i
   assert.equal(verifiedPost(post, data, now + 48*3600000), null);
 });
 
-test('authors provide candidates, not three guaranteed entries or official quota claims', () => {
-  const social = ['emollick','simonw','fchollet'].map((handle,i) => {
+test('authors provide candidates, not guaranteed entries or official quota claims', () => {
+  const social = ['poteto','emollick','simonw','fchollet'].map((handle,i) => {
     const key = (BigInt(id) + BigInt(i+1)).toString();
     const author_url = 'https://x.com/' + handle;
     return verifiedPost({handle, id:key}, {author_url, url:author_url+'/status/'+key,
       html:'<p>Keras supports low-bit quantization. Memory use in model inference can be reduced by 2-bit packing.</p>'}, now);
   });
   const candidates = authorCandidates([...social, tibo], now);
-  assert.equal(candidates.social.length, 3);
+  assert.equal(candidates.social.length, 4);
   assert.equal(candidates.updates.length, 1);
   assert.ok(buildDailyPromptSelection({socialMedia:candidates.social}).totalCandidateCount > 0);
   const extra = buildDailyPromptSelection({socialMedia:candidates.social}).selectedContentItems;
@@ -52,6 +52,50 @@ test('authors provide candidates, not three guaranteed entries or official quota
   assert.match(input,/【社媒精选专用候选素材】[\s\S]*https:\/\/x\.com\//);
   assert.doesNotMatch(input.split('【社媒精选专用候选素材】')[0], /https:\/\/x\.com\//);
   assert.deepEqual(getDailyPromptAllocationStats([],[]),before);
+});
+
+test('poteto discovery uses one recent original X post, never the index text or an official note', async t => {
+  const handle = 'poteto';
+  const author_url = 'https://x.com/poteto';
+  const original = author_url + '/status/' + id;
+  const body = 'Grok Bot can use a test case to check the result of a coding task before handing it back.';
+  const item = (path, hint) => '<div class="timeline-item"><a href="' + path +
+    '#m"></a><div class="tweet-content media-body">' + hint + '</div></div>';
+  const html = item('/poteto/status/2126754224843473374', 'AI old pinned') +
+    item('/another/status/2132328102026199477', 'AI retweet') +
+    item('https://evil.test/poteto/status/2132328102026199477', 'AI forged') +
+    item('/poteto/status/2132328102026199477', 'my weekend') +
+    item('/poteto/status/' + id, 'pstack index text should not be forwarded');
+  let aggregate = '', requests = 0;
+  t.mock.method(globalThis, 'fetch', async link => {
+    if (link.includes('www.nitter.gq/poteto')) return new Response(html);
+    if (link.includes('grossretention.com')) return new Response(aggregate);
+    if (!link.includes('publish.x.com')) return new Response('');
+    requests++;
+    assert.equal(new URL(link).searchParams.get('url'), 'https://twitter.com/poteto/status/' + id);
+    return Response.json({author_url, url:original, html:'<p>' + body + '</p>'});
+  });
+  for (const page of ['', '<a href="' + original + '">same post</a>']) {
+    requests = 0;
+    aggregate = page;
+    const pack = await fetchDailyAuthors(now);
+    assert.equal(requests, 1);
+    assert.deepEqual(pack.errors, []);
+    const {social, updates} = authorCandidates(pack.items, now);
+    assert.equal(social.length, 1);
+    assert.equal(social[0].description, body);
+    assert.equal(social[0].authors, '@poteto');
+    assert.deepEqual(updates, []);
+    const extra = buildDailyPromptSelection({socialMedia:social}).selectedContentItems;
+    assert.ok(buildDailyGenerationPromptInput([],[],extra).split('【社媒精选专用候选素材】')[1]?.includes(original));
+  }
+  assert.equal(verifiedPost({handle,id}, data, now), null);
+  const tips = { ...tibo, handle, description: 'Try writing your prompts as acceptance checks and compare the result with a concrete example.' };
+  assert.equal(authorCandidates([tips], now).social.length, 1);
+  assert.equal(authorCandidates([{...tips,handle:'simonw'}], now).social.length, 0);
+  assert.equal(authorCandidates([tips], now + 48*3600000).social.length, 0);
+  assert.deepEqual(authorCandidates([{...tibo,handle,description:'Unrelated '.repeat(10)}],now).social,[]);
+  assert.deepEqual(authorCandidates([{...tibo,handle,description:'Grok Bot'}],now).social,[]);
 });
 
 test('a slow or failed feed never consumes the others: X lookup starts before the log returns', async t => {
@@ -64,6 +108,7 @@ test('a slow or failed feed never consumes the others: X lookup starts before th
       return log;
     }
     if (link.includes('grossretention.com')) return new Response('',{status:503});
+    if (link.includes('www.nitter.gq')) throw new Error('profile unavailable');
     if (link.includes('openai.com/news/')) return new Response('<rss></rss>');
     if (link.includes('codexreset-news.com')) return new Response('<a href="'+url+'">not a source</a>');
     assert.equal(new URL(link).host,'publish.x.com');
@@ -72,7 +117,7 @@ test('a slow or failed feed never consumes the others: X lookup starts before th
   });
   const result = await fetchDailyAuthors(now);
   assert.deepEqual(result.items, [tibo]);
-  assert.deepEqual(result.errors, ['authors']);
+  assert.deepEqual(result.errors.sort(), ['authors','poteto']);
 });
 
 test('official feed trusts only dated complete entries with specific first-party links', () => {
@@ -148,7 +193,7 @@ test('both prefetch paths share only the optional key; KV failures are non-fatal
   const kv = {get: key => store.get(key), put: (key, value) => store.set(key,value)};
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:false,errors:[]});
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:true,errors:[]});
-  assert.equal(calls.mock.callCount(),5);
+  assert.equal(calls.mock.callCount(),6);
   assert.deepEqual(JSON.parse(store.get(day+'-daily-authors')).items,[tibo]);
   assert.deepEqual(await prefetchDailyAuthors({get:()=>null,put:()=>{throw Error('full');}},day),{skipped:true});
   assert.equal(store.get(day+'-socialMedia'),'[]');

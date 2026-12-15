@@ -2,10 +2,12 @@ import { stripHtml } from './helpers.js';
 import { getFromKV, storeInKV } from './kv.js';
 
 // Indexes supply post IDs, never copy or authority. Only X supplies the text.
-const PEOPLE = ['emollick', 'simonw', 'fchollet'];
+const PEOPLE = ['poteto', 'emollick', 'simonw', 'fchollet'];
 const STAFF = ['thsottiaux', 'OpenAI', 'OpenAIDevs'];
 const HANDLES = [...PEOPLE, ...STAFF];
 const AI_TOPIC = /\b(?:ai|llms?|gpt|astra|openai|chatgpt|claude|codex|agents?|keras|inference|reasoning|gemini|deepseek|anthropic)\b/i;
+const onTopic = (handle, text) => AI_TOPIC.test(text) ||
+  (handle === 'poteto' && /\b(?:grok|pstack|prompts?|prompting|model evals?)\b/i.test(text));
 const HOUR = 3600000;
 const current = (ms, now) => ms <= now && ms > now - 48 * HOUR;
 const postTime = id => Number(BigInt(id) >> 22n) + 1288834974657;
@@ -49,10 +51,23 @@ export function findAuthorPosts(html, now) {
     const priority = /\bresets?\b/i.test(hint) && /\b(?:limits?|usage|quota|codex)\b/i.test(hint) ? 4
       : /\b(?:weekly|5h|5.hour|daily)\b/i.test(hint) && /\b(?:limits?|usage|quota)\b/i.test(hint) ? 3
       : /\b(?:\d+x|codex|chatgpt)\b/i.test(hint) && /\b(?:limits?|usage|quota|permanent)\b/i.test(hint) ? 2
-      : Number(/kind-(?:limits|reset)/.test(context) || AI_TOPIC.test(hint));
+      : Number(/kind-(?:limits|reset)/.test(context) || onTopic(handle, hint));
     if (!posts.has(id) || priority > posts.get(id).priority) posts.set(id, { handle, id, priority, time: postTime(id) });
   }
   return [...posts.values()].sort((a, b) => b.priority - a.priority || b.time - a.time);
+}
+
+// The general index does not consistently cover this account. Use the public
+// profile only for discovery: dates come from IDs and text from X oEmbed.
+function potetoPost(html, now) {
+  const posts = [];
+  for (const item of html.split(/<div\b[^>]*class=["']timeline-item\b/i)) {
+    const id = item.match(/href=["'](?:https:\/\/www\.nitter\.gq)?\/poteto\/status\/(\d{18,20})(?=["'?#])/i)?.[1];
+    if (!id || !current(postTime(id), now)) continue;
+    const hint = plain(item.match(/class=["']tweet-content\b[^>]*>([\s\S]*?)<\/div>/i)?.[1] || '');
+    posts.push({ handle: 'poteto', id, time: postTime(id), priority: Number(onTopic('poteto', hint)) });
+  }
+  return posts.sort((a, b) => b.priority - a.priority || b.time - a.time)[0];
 }
 
 export function verifiedPost({ handle, id }, data, now) {
@@ -92,22 +107,29 @@ export async function fetchDailyAuthors(now = Date.now()) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   const errors = [];
-  const get = async (label, url, limit = 256000) => {
-    try { return await read(url, controller.signal, limit); }
+  const get = async (label, url, limit = 256000, signal = controller.signal) => {
+    try { return await read(url, signal, limit); }
     catch { errors.push(label); return ''; }
   };
+  const poteto = get('poteto', 'https://www.nitter.gq/poteto', 192000, AbortSignal.timeout(3000));
   const collect = async (label, url) => {
     const posts = findAuthorPosts(await get(label, url), now);
     const selected = label === 'tibo'
       ? posts.filter(p => p.handle === 'thsottiaux').slice(0, 2)
       : [posts.find(p => STAFF.includes(p.handle) && p.handle !== 'thsottiaux'),
         ...PEOPLE.map(name => posts.find(p => p.handle === name))].filter(Boolean);
-    return Promise.all(selected.map(async post => {
+    const verify = async post => {
+      if (!post) return null;
       const link = 'https://twitter.com/' + post.handle + '/status/' + post.id;
       const raw = await get(post.handle, 'https://publish.x.com/oembed?url=' + encodeURIComponent(link) + '&omit_script=true', 24000);
       try { return raw && verifiedPost(post, JSON.parse(raw), now); }
       catch { return null; }
-    }));
+    };
+    const lookups = selected.map(verify);
+    if (label === 'authors' && !selected.some(p => p.handle === 'poteto')) {
+      lookups.unshift(poteto.then(html => verify(potetoPost(html, now))));
+    }
+    return Promise.all(lookups);
   };
   try {
     const [official, news, tibo, authors] = await Promise.all([
@@ -143,7 +165,7 @@ export function authorCandidates(items, now = Date.now()) {
       continue;
     }
     const text = item.description;
-    if (text.length < 65 || !AI_TOPIC.test(text)) continue;
+    if (text.length < 65 || !onTopic(item.handle, text)) continue;
     social.push({ type: 'socialMedia', url: item.url, authors: '@' + item.handle, source: 'X',
       title: text.split(/(?<=[.!?])\s/)[0].slice(0, 68), description: text, published_date: item.published_date });
   }
