@@ -121,6 +121,20 @@ test("a possible use is not a reported user experience", () => {
   assert.match(actual, /有人把/);
 });
 
+test("release examples become explicit hypotheticals even without a statement of intent", () => {
+  const post = "Title: 新工具发布\nUrl: https://x.com/dev/status/7\nContent: 也可以从你自己的声音开始：上传一段鼓点、吉他片段或手机录的哼唱，能编出整首歌。";
+  const draft = "### 哼了段旋律，AI 给它配了乐队\n\n有人拿手机录了段哼唱，上传进 [**Lyria 4** 能把哼唱直接编成整首歌](https://x.com/dev/status/7)，出来的是完整编曲。";
+  const result = normalizeStandaloneDailyFunSection(draft, [post]);
+  assert.match(result, /想象一下，你拿手机录了段哼唱。\[/);
+  assert.ok(result.endsWith(draft.slice(draft.indexOf("["))));
+  assert.equal(normalizeStandaloneDailyFunSection(result, [post]),result);
+  for (const lead of ["一位用户", "有个程序员", "有人"]) {
+    const other = draft.replace("有人", lead);
+    assert.match(normalizeStandaloneDailyFunSection(other, [post]), /想象一下/);
+    assert.ok(normalizeStandaloneDailyFunSection(other, [post + " 作者亲测上传了哼唱。"]).endsWith(other));
+  }
+});
+
 test("normalizeStandaloneDailyFunSection rejects source-less output", () => {
   const sourceLess = [
     "## **😄 AI趣闻**",

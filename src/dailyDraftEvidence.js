@@ -4,6 +4,24 @@ import { dailyMediaSourceKey as key } from './dailySourceMedia.js';
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 
+function reviewSocialClaim(block, sources) {
+  const links = extractDailyMarkdownLinks(block);
+  if (links.length !== 1) return block;
+  const post = sources.get(key(links[0].url))?.match(/^Content:[ \t]*(.+)$/im)?.[1];
+  if (!post) return block;
+  // "Not enough evidence to say" is not a negative test result.
+  if (/不能断言[^。！？]{0,12}平替/.test(post)) {
+    block = block.replace(/^([^\n]+)，不?能(?:够)?(?:互相|完全)?平替(?=\r?\n)/, '$1');
+  }
+  // Match both the time window and the quoted name before restoring an exact count.
+  const count = post.match(/发布(不到|不足)\s*(\d+\s*小时)[^，。！？\d]{0,12}?([一二三四五六七八九十百\d]+)个\s*[“「"]([\w.-]+)[”」"]/);
+  if (!count) return block;
+  const [, limit, hours, total, project] = count;
+  return block.replace(/^(\*\*发布)\s*(\d+\s*小时)，[一二三四五六七八九十百\d]+[几多余]个([“「"])([\w.-]+)([”」"])/m,
+    (text, intro, time, quote, name, end) => name === project && hours === time
+      ? intro + limit + ' ' + hours + '，' + total + '个' + quote + name + end : text);
+}
+
 // Only reuse a named, first-person release already selected for TOP. Never infer
 // features from the name or promote a dedicated social post, paper or repository.
 function releaseExcerpt(item, news) {
@@ -42,6 +60,10 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
   const focus = sections.find(s => /^##[^\n]*今日焦点/.test(s));
   const social = sections.find(s => /^##[^\n]*社媒精选/.test(s))?.split(/^### /m).slice(1) || [];
   let output = markdown;
+  for (const block of social) {
+    const fixed = reviewSocialClaim(block, sources);
+    if (fixed !== block) output = output.replace('### ' + block, () => '### ' + fixed);
+  }
   for (const section of dedicated) {
     for (const block of section.split(/^### /m).slice(1)) {
       const links = extractDailyMarkdownLinks(block);
@@ -69,10 +91,22 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
     const evidence = summary(source);
     let fixed = story.block;
     // Use the cited rollout sentence, not the article's language or a site-wide default.
-    if (/\b(?:now|currently|it['’]s|is) available in English on personal Google accounts\b/i.test(evidence) &&
-        !/英文|英语|English/i.test(story.body)) {
-      fixed = fixed.replace(/(个人[ \t]*(?:Google[ \t]*)?账[户号]开放(?:\p{Extended_Pictographic}\uFE0F?)?。)/u,
-        '$1报道明确提到的是英语环境。');
+    if (/\b(?:now|currently|it['’]s|is) available in English on personal Google accounts\b/i.test(evidence)) {
+      let body = story.body.replace(/(Windows 版)今日起支持/g, '$1支持');
+      if (/\bfor users over 18\b/i.test(evidence)) {
+        body = body.replace(/18\s*岁以上的?(?=个人)/, '年龄超过 18 岁的');
+      }
+      const scoped = /英文|英语|English/i.test(body) ? body :
+        body.replace(/个人[ \t]*(?:Google[ \t]*)?账[户号][^。\n]*?。(\*\*)?/, (match, stars, index) => {
+          const startsNext = stars && (body.slice(0, index + match.length - 2).match(/\*\*/g) || []).length % 2 === 0;
+          const note = '报道明确提到的是英语环境。';
+          return startsNext ? match.slice(0, -2) + note + stars : match + note;
+        });
+      fixed = fixed.replace(story.body, () => scoped);
+    }
+    const ratio = evidence.match(/模型累计输出约为人类[^。！？]{1,30}数字文本的\s*(\d+(?:\.\d+)?)\s*倍/)?.[1];
+    if (Number(ratio) > 1 && story.body.includes(ratio)) {
+      fixed = fixed.replace(/^(\*\*[^。\n*]{1,16})年产文本已超(?=人类[^。\n*]{0,12}(?:文本|写作)总量)/m, '$1累计文本量估计已超');
     }
     const price = evidence.match(/正片\s*(?:最低|低至|起价)\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*(?:s|秒)/i)?.[1];
     if (price && /样片/.test(evidence) && !/样片[^，。；\n]{0,16}\d+\s*元/.test(evidence)) {

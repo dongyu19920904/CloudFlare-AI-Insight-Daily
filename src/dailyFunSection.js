@@ -135,7 +135,11 @@ export function normalizeStandaloneDailyFunSection(markdown, candidates) {
     // A capability demo without a participant is a hypothetical, not a user testimonial.
     if (/(?:可以|支持|也能|能够)[^。\n]{0,30}(?:上传|输入|录制|生成)/.test(source) &&
         !/有人|实测|亲测|(?:用户|我|他|她)(?:把|用|试|上传|分享|反馈)/.test(source)) {
-      section = section.replace(/^有人把(?=[^\n]{1,160}(?:本来|原本)只(?:是)?想)/m, '想象一下，你把');
+      section = section.replace(/^(\*{0,2})(?:有人|(?:有个|有位|一位|一个)(?:用户|程序员|开发者|网友))(?=[^\n]{0,100}(?:上传|输入|录制|生成))/m,
+        '想象一下，$1你');
+      if (/^想象一下，/m.test(section)) {
+        section = section.replace(/，上传(?:进|到|给)\s*(?=\[[^\]\n]{1,24}(?:能把|可以|支持))/, '。');
+      }
     }
   }
 

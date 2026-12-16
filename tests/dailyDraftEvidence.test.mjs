@@ -40,6 +40,50 @@ test('a scoped English rollout stays scoped without inferring English-only from 
   assert.equal(reviewDailyDraft(input,plan([source.replace('available','not available')])),input);
 });
 
+test('a rollout can be described in different words and still needs the cited language', () => {
+  const item = news(media, 'Desktop release', 'But now it’s available in English on personal Google accounts for users over 18 in the US, India, Japan, and Korea.');
+  for (const scope of ['18 岁以上个人账户免费开放\u{1F5B1}\uFE0F', '个人账号现在也能用', '开放给个人 Google 账户']) {
+    const draft = top + '### 3. 个人账户免费开放\n\n**无需订阅。** [报道](' + media + ')，现已对四国' + scope + '。Windows 版今日起支持本地文件夹连接。';
+    const fixed = reviewDailyDraft(draft,plan([item]));
+    assert.match(fixed.split('Windows')[0], /英语/);
+    assert.doesNotMatch(fixed, /今日起/);
+    const next = reviewDailyDraft(draft.replace('。Windows', '。**mac**OS 应用更新。Windows'),plan([item]));
+    assert.match(next, /英语环境。\*\*mac\*\*OS/);
+    const closing = reviewDailyDraft(top + '### 1. 新功能\n\n**现已向个人账户开放。**[报道](' + media + ')',plan([item]));
+    assert.match(closing, /开放。\*\*报道明确提到的是英语环境。/);
+    assert.equal(reviewDailyDraft(fixed,plan([item])),fixed);
+    assert.equal(reviewDailyDraft(draft,plan([item.replace('in English on','in English and French on')])),draft);
+  }
+});
+
+test('annual output is not the cumulative estimate; retain the web rate, links and other stories', () => {
+  const source = news(media, '报告', '每 15 天生成一个公开网页库的文本量。估计到 2026 年 12 月，模型累计输出约为人类历来写下的数字文本的 1.7 倍。');
+  const draft = top + '### 9. 研究\n\n**大模型年产文本已超人类历史数字写作总量。** [研究报告](' + media + ')估算每 **15 天**生成一份，累计约 1.7 倍。';
+  const fixed = reviewDailyDraft(draft,plan([source]));
+  assert.match(fixed, /累计.*估|估.*累计/);
+  assert.doesNotMatch(fixed,/年产文本已超/);
+  assert.ok(fixed.endsWith(draft.slice(draft.indexOf('[研究'))));
+  for (const other of [source.replace('累计','年度'),source.replace('1.7','0.7'),source.replace(media,media+'2')]) {
+    assert.equal(reviewDailyDraft(draft,plan([other])),draft);
+  }
+});
+
+test('social headlines and counts retain the limits of the linked original, not another post', () => {
+  const url = 'https://m.okjike.com/originalPosts/one';
+  const source = 'Url: ' + url + '\nContent: 发布不到 12 小时就冒出十个 “OpenSkydive”。';
+  const second = 'Url: ' + url + '2\nContent: 未经同任务实测，不能断言两者完全平替。';
+  const draft = top + '## **社媒精选**\n\n### 发布 12 小时内涌现同名克隆项目\n\n**发布 12 小时，十几个「OpenSkydive」冒出来了。** [记录](' + url + ')。\n\n---\n\n### A 与 B 架构取向不同，不能互相平替\n\n[对比](' + url + '2) 未经同任务实测，不能断言两者完全平替。';
+  const selection = { ...plan([]), socialSectionItems:[source,second] };
+  const fixed = reviewDailyDraft(draft,selection);
+  assert.match(fixed,/不到 12 小时，十个「OpenSkydive」/);
+  const variant = source.replace('不到 12 小时就冒出十个','不足 9 小时就有 20个');
+  assert.match(reviewDailyDraft(draft.replace('12 小时，十几个','9 小时，二十多个'),{ ...plan([]), socialSectionItems:[variant] }), /不足 9 小时，20个/);
+  assert.match(fixed,/### A 与 B 架构取向不同\n/);
+  assert.ok(fixed.endsWith('未经同任务实测，不能断言两者完全平替。'));
+  assert.equal(reviewDailyDraft(fixed,selection),fixed);
+  assert.equal(reviewDailyDraft(draft,{...plan([]),socialSectionItems:[source.replace('OpenSkydive','Other'),second.replace('不能断言','确认')]}),draft);
+});
+
 test('media opinion is not a vendor announcement; preserve citations, supported statements and FAQ', () => {
   const faq = '\n\n## **相关问题**\n\n### 一问\n\n官方同时提示，多步推理稳定性仍在观察中。';
   const input = top + story + faq;
