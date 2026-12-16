@@ -3,6 +3,7 @@ import { handleScheduledDaily } from '../artifacts/scheduled-dry-run.mjs';
 import { withWorkerConfigDefaults } from '../src/workerConfig.js';
 import { extractGithubTopProjectsFromMarkdown, RECENT_GITHUB_TOP_PROJECTS_KEY } from '../src/githubTopProjectDedupe.js';
 import { rememberPublishedDailyFaq } from '../src/dailyStandaloneFaq.js';
+import { reviewPreviewEvents } from './dailyPreviewEvents.mjs';
 
 const date = process.env.TARGET_DATE;
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('TARGET_DATE required');
@@ -69,6 +70,7 @@ for (const {day, markdown} of recentEditions.reverse()) {
     put: async (key, value) => {faqHistory.set(key, value);}}, day, markdown);
 }
 let modelCalls = 0;
+const prompts = [];
 globalThis.fetch = async (url, options = {}) => {
   const method = String(options.method || 'GET').toUpperCase();
   const target = new URL(typeof url === 'string' ? url : url.url || url.href);
@@ -76,6 +78,7 @@ globalThis.fetch = async (url, options = {}) => {
     if (method !== 'POST' || target.origin !== new URL(vars.ANTHROPIC_API_URL).origin) throw new Error(`Dry-run blocked write: ${method} ${target.hostname}`);
     modelCalls++;
     const body = JSON.parse(options.body);
+    prompts.push(body.messages?.at(-1)?.content);
     // Model request content is public source data; never save request headers or keys.
     await writeFile(`${dir}/model-input-${modelCalls}.json`, JSON.stringify(body, null, 2));
   }
@@ -101,9 +104,13 @@ try {
   debug = await handleScheduledDaily({}, env, { waitUntil() {} }, date, { dryRun: true, preferCachedData: true });
 } finally { globalThis.fetch = originalFetch; }
 await writeFile(`${dir}/preview.md`, debug.dailyPreviewMarkdown || '');
-await writeFile(`${dir}/report.json`, JSON.stringify({ published: false, sourceCacheAccess, modelCalls, debug }, null, 2));
+const events = reviewPreviewEvents(debug.dailyPreviewMarkdown || '', prompts);
+await writeFile(`${dir}/report.json`, JSON.stringify({ revision: process.env.GITHUB_SHA || null,
+  published: false, sourceCacheAccess, modelCalls, events, debug }, null, 2));
 console.log(JSON.stringify({ published: false, modelCalls, wouldPublish: debug.dailyWouldPublish,
-  grounding: debug.dailyArticleGrounding, issues: debug.dailyValidationIssues }, null, 2));
+  events, radar: debug.dailyRadar, grounding: debug.dailyArticleGrounding, issues: debug.dailyValidationIssues }, null, 2));
 if (!debug.dailyWouldPublish) throw new Error('Full daily dry-run did not pass existing validation');
+if (!events.matched) throw new Error('No preview articles matched the original candidate inputs');
+if (events.duplicates.length) throw new Error('Review duplicate events across the generated news sections');
 if (/Meta.{0,30}音乐|Muse.{0,30}音乐生成/.test(debug.dailyPreviewMarkdown || '')) throw new Error('Meta category regression');
 if (/HN[^。\n]{0,50}(?:点赞|评论|点数|热度)|Hacker News[^。\n]{0,50}(?:点赞|评论|点数|热度)/i.test(debug.dailyPreviewMarkdown || '')) throw new Error('Discussion metadata leaked into the news');

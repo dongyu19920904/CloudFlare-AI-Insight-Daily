@@ -28,8 +28,7 @@ function storyKey(value) {
   } catch { return ''; }
 }
 
-async function boundedText(url, signal, maxBytes, fetchImpl) {
-  const response = await fetchImpl(url, { signal, redirect: 'error' });
+async function boundedText(response, maxBytes) {
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel();
     throw Error('bad-response');
@@ -103,10 +102,14 @@ export async function loadDailyRadar(existing, previous = [], {
   fetchImpl = fetch, now = Date.now(), deadlineMs = 5500,
 } = {}) {
   const signal = AbortSignal.timeout(deadlineMs);
-  const stats = { requests: 0, matched: 0, failedFeeds: 0, added: 0 };
-  const get = (url, limit) => {
+  const stats = { requests: 0, responses: 0, matched: 0, failedFeeds: 0, added: 0 };
+  const get = async (url, limit) => {
     stats.requests++;
-    return boundedText(url, signal, limit, fetchImpl);
+    // Workers on our compatibility date rejects redirect: 'error' before sending.
+    // Never follow a redirect outside the allowlist; boundedText rejects all 3xx.
+    const response = await fetchImpl(url, { signal, redirect: 'manual' });
+    stats.responses++;
+    return boundedText(response, limit);
   };
   const pending = new Map();
   async function discover(url, limit, count, field) {
@@ -152,8 +155,15 @@ export async function loadDailyRadar(existing, previous = [], {
           + (ageHours <= 24 ? 6 : 0) + (item.description.length >= 240 ? 5 : 0);
         return { item, value };
       }).filter(({value}) => value > 0).sort((a,b) => b.item.details.radarScore - a.item.details.radarScore);
-      const pick = ranked.find(({item}) => !known.some(other =>
-        replayKey(other) === replayKey(item) || isSimilarReplayTitle(item.title, other.title)))?.item;
+      const pick = ranked.find(({item}) => !known.some(other => {
+        if (isSimilarReplayTitle(item.title, other.title)) return true;
+        if (replayKey(other) !== replayKey(item)) return false;
+        // Only this rolling page has a publisher date per entry. An old
+        // edition cannot have covered a later release under the same URL.
+        const newerEntry = feed.url === CHATGPT_NOTES && previous.includes(other) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(other.editionDate) && item.published_date.slice(0, 10) > other.editionDate;
+        return !newerEntry;
+      }))?.item;
       if (pick) {
         items.push(pick);
         known.push(pick);
@@ -183,8 +193,9 @@ export async function loadDailyRadar(existing, previous = [], {
 export function radarCoverage(markdown, news = []) {
   const candidates = new Map(news.filter(item => item.details?.radarScore)
     .map(item => [storyKey(item.url), item.source]));
-  const body = markdown.split(/^##[^\n]*(?:相关问题|FAQ|AI\s*趣闻)/mi)[0];
-  const top = new Set(extractNumberedDailyItems(body).map(item => storyKey(item.url)));
+  const body = markdown.split(/^##[ \t]+[^\n]*(?:相关问题|FAQ|AI\s*趣闻)/mi)[0];
+  const focus = body.split(/(?=^##[ \t]+)/m).find(section => /^##[ \t]+[^\n]*今日焦点/.test(section));
+  const top = new Set(extractNumberedDailyItems(focus).map(item => storyKey(item.url)));
   const articles = [...new Set(extractDailyMarkdownLinks(body).map(link => storyKey(link.url)))]
     .filter(key => candidates.has(key)).map(key => ({ source: candidates.get(key), key, top: top.has(key) }));
   return { inTop: articles.filter(row => row.top).length, inBody: articles.length, articles };

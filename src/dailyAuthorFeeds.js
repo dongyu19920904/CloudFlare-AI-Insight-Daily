@@ -14,7 +14,7 @@ const plain = html => stripHtml(html.replace(/<br\s*\/?>/gi, ' '))
   .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 async function read(url, signal, limit) {
-  const response = await fetch(url, { signal, redirect: 'error' });
+  const response = await fetch(url, { signal, redirect: 'manual' });
   if (!response.ok) {
     response.body?.cancel().catch(() => {});
     throw new Error('public feed HTTP ' + response.status);

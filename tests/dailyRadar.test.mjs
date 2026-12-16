@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDailyRadar, radarCoverage } from '../src/dailyRadar.js';
+import { reviewPreviewEvents } from '../scripts/dailyPreviewEvents.mjs';
 import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
 import { buildDailyGenerationPromptInput, getDailyPromptPlan, getDailyPromptItemEventKey } from '../src/dailyGenerationPromptInput.js';
 
@@ -30,7 +31,7 @@ async function replay({ index = stories, rss = stories, meta = {}, existing = []
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push(url);
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     if (url === dayUrl) return new Response('', {status:503});
     if (url === briefUrl) return Response.json({ generated_at: new Date(now).toISOString(), window_hours:24,
       total_items:index.length, items:index.map(i => ({ primary_url:i.url, title:'bogus', summary:'invented', persona_review:'opinion' })), ...meta });
@@ -47,6 +48,7 @@ test('radar can only discover an original; URLs, copy and timestamps come from t
   const attack = {url:'https://openai.com.evil.invalid/index/fake'};
   const { items, stats, calls } = await replay({ index: [...stories, attack] });
   assert.equal(stats.requests, 5);
+  assert.equal(stats.responses, 5);
   assert.ok(calls.includes('https://blog.github.com/changelog/feed/'));
   assert.equal(items.length, 3);
   assert.deepEqual(items.map(item => item.url), stories.map(item => item.url));
@@ -55,6 +57,21 @@ test('radar can only discover an original; URLs, copy and timestamps come from t
   assert.ok(!calls.includes(attack.url));
   assert.deepEqual((await replay({ index:[attack] })).calls, [briefUrl, dayUrl]);
   assert.equal((await replay({ index: [stories[1]], rss: [stories[0]], wrong:true })).items.length, 0);
+});
+
+test('Workers fetch never follows a redirect or accepts a 302 body as radar data', async () => {
+  const calls = [];
+  const { items, stats } = await loadDailyRadar([], [], { now, fetchImpl: async (url, options) => {
+    calls.push([url, options.redirect]);
+    if (url === dayUrl) throw new TypeError('offline');
+    const body = { generated_at: new Date(now).toISOString(), window_hours: 24, total_items: 1,
+      items: [{ primary_url: github }] };
+    return Response.json(body, { status: 302, headers: { Location: 'https://outside.invalid/' } });
+  } });
+  assert.deepEqual(calls, [[briefUrl, 'manual'], [dayUrl, 'manual']]);
+  assert.equal(stats.requests, 2);
+  assert.equal(stats.responses, 1);
+  assert.deepEqual(items, []);
 });
 
 test('stale, future, malformed, oversized and timed-out discovery never block the daily', async () => {
@@ -177,12 +194,19 @@ test('full radar day can supply a dated Atom story outside the brief; no fake au
   assert.equal(radarCoverage(page,items).inTop,1);
   assert.equal(radarCoverage(page,items).inBody,1);
   assert.equal(radarCoverage(page.slice(page.indexOf('## 相关问题')),items).inBody,0);
+  const outside=page.replace('今日焦点 TOP 10','◉ 社媒精选');
+  assert.equal(radarCoverage(outside,items).inTop,0);
+  assert.equal(radarCoverage(outside,items).inBody,1);
+  const focus='## **🔥 今日焦点 TOP 10**\n\n### 1. 另一个事件\n\n[原文](https://example.org/different)\n\n';
+  assert.equal(radarCoverage(focus+outside,items).inTop,0);
+  assert.equal(radarCoverage(focus+outside.replace('◉ 社媒精选','⌘ 开源 TOP 项目'),items).inTop,0);
+  assert.equal(radarCoverage(page.replace('今日焦点 TOP 10','**🔥 今日焦点 TOP 10**'),items).inTop,1);
 });
 
 test('two indexes share a single publisher read; the original dated release outranks an unrelated repost title', async () => {
   const url='https://help.openai.com/en/articles/6825453-chatgpt-release-notes';
   let reads=0;
-  const load=date=>loadDailyRadar([],[],{now,fetchImpl:async request=>{
+  const load=(date,previous=[],existing=[])=>loadDailyRadar(existing,previous,{now,fetchImpl:async request=>{
     if (request===url) {
       reads++;
       return new Response('<h1>'+date+'</h1><h2>Email your dot on ChatGPT Plus</h2><p>We are rolling out email for dots on ChatGPT Plus. Once you have access, you can send it tasks from your inbox.</p><h2>Other release</h2>');
@@ -197,6 +221,12 @@ test('two indexes share a single publisher read; the original dated release outr
   assert.match(items[0].title,/Email your dot/);
   assert.doesNotMatch(JSON.stringify(items),/invented|Other release/);
   assert.equal((await load('December 10, 2026')).items.length,0);
+  const prior = {url, title:'另一个已发布的功能', editionDate:'2026-12-14'};
+  assert.equal((await load('December 15, 2026',[prior])).items.length,1);
+  for(const old of [{...prior,editionDate:'2026-12-15'},{url},{...prior,title:items[0].title}]) {
+    assert.equal((await load('December 15, 2026',[old])).items.length,0);
+  }
+  assert.equal((await load('December 15, 2026',[],[{url}])).items.length,0);
 });
 
 test('a speculative quota question and a recycled old survey do not take slots from new verified releases', async () => {
@@ -223,4 +253,19 @@ test('a second account cannot put a supplemental social launch back in a TOP rep
   assert.ok(plan.socialSectionItems.includes(social));
   assert.equal(plan.topCandidateItems.length,10);
   assert.ok(!plan.dedupeReplacementItems.includes(duplicate));
+});
+
+test('preview catches Skydive in TOP and social despite distinct URLs; a FAQ citation is not a story', () => {
+  const a = 'https://m.okjike.com/originalPosts/6b20707ddad3a5d399f1e04d';
+  const b = 'https://x.com/Gorden_Sun/status/2132656842186899516';
+  const prompt = '去重备用 1:\nTitle: OpenAI发布Skydive，能实时操作电脑\nUrl: ' + a +
+    '\n------\n社媒候选 2:\nTitle: OpenAI 发布革命性的新产品 Skydive 跳伞\nUrl: ' + b;
+  const top = '## 今日焦点 TOP 10\n### 1. 操控电脑\n[操作](' + a + ')\n';
+  const social = '## 社媒精选\n### 实时视频\n[视频](' + b + '?ref=test)\n';
+  const faq = '## **相关问题**\n### 谁能用？\n[来源](' + b + ')\n';
+  const report = reviewPreviewEvents(top + social + faq, [prompt]);
+  assert.equal(report.matched, 2);
+  assert.deepEqual(report.duplicates, [{key:'product-launch:openai:skydive:',titles:['1. 操控电脑','实时视频']}]);
+  assert.deepEqual(reviewPreviewEvents(top + '[演示](' + b + ')\n' + faq, [prompt]).duplicates, []);
+  assert.equal(reviewPreviewEvents(top, []).matched, 0);
 });

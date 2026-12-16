@@ -58,7 +58,7 @@ test('a slow or failed feed never consumes the others: X lookup starts before th
   let release;
   const log = new Promise(resolve=>{release=resolve;});
   t.mock.method(globalThis,'fetch',async (link, options)=>{
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     if (link.includes('learn.chatgpt.com')) {
       options.signal.addEventListener('abort', ()=>release(new Response('',{status:504})));
       return log;

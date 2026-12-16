@@ -429,7 +429,7 @@ async function loadPreviousTopItems(env, dateStr, lookbackDays = 1) {
             if (candidateDate === previousDate) {
                 firstPreviousTopItems = topItems;
             }
-            allReplayItems.push(...allItems);
+            allReplayItems.push(...allItems.map(item => ({ ...item, editionDate: candidateDate })));
         } catch (error) {
             console.warn(`[Scheduled] Failed to load previous daily ${candidateDate}, skipping replay filter for this date: ${error.message}`);
         }

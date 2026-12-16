@@ -10,6 +10,9 @@ export function normalizeDailyPagesVideos(markdown) {
     try {
       const url = new URL(source);
       if (!url.hostname || url.username || url.password) return '';
+      // Signed Jike CDN URLs can fail in third-party players. Keep the post link in the article.
+      if (url.hostname === 'videocdnv2.ruguoapp.com' && url.searchParams.has('sign') &&
+          (url.searchParams.has('t') || url.searchParams.has('amp;t'))) return '';
       if (url.protocol === 'https:') return tag;
       if (url.protocol === 'http:') return `[\u89c2\u770b\u539f\u89c6\u9891](<${url.href}>)`;
     } catch { /* An invalid URL is neither a video nor a link. */ }

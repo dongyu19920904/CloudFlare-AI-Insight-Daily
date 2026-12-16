@@ -134,6 +134,22 @@ test('manual publication retains its distinction between a pinned date and the c
   assert.deepEqual(current.actions, [`write:${date}`, `notify:${date}`]);
 });
 
+test('a signed Jike player is removed without losing the source, adjacent video or picture', () => {
+  const post = '[即刻原帖](https://m.okjike.com/originalPosts/6b20707ddad3a5d399f1e04d)';
+  const video = 'https://videocdnv2.ruguoapp.com/demo.mp4';
+  const original = convertPlaceholdersToMarkdownImages('[视频: https://video.twimg.com/example.mp4]');
+  const picture = '![配图](https://cdnv2.ruguoapp.com/picture.jpg)';
+  assert.match(original, /<video controls/);
+  for (const query of ['?sign=example&t=1', '?t=1&sign=example', '?sign=example&amp;t=1']) {
+    const player = convertPlaceholdersToMarkdownImages('[视频: ' + video + query + ']');
+    assert.match(player, /<video controls/);
+    const body = [post, player, original, picture].join('\n');
+    assert.equal(pages.normalizeDailyPagesMarkdown(body), [post, '', original, picture].join('\n'));
+  }
+  const stable = convertPlaceholdersToMarkdownImages('[视频: ' + video + ']');
+  assert.equal(normalizeDailyPagesVideos(stable), stable);
+});
+
 test('legacy HTTP videos emitted by the Worker become links before the Pages import', () => {
   const markdown = convertPlaceholdersToMarkdownImages(`Headline\n\n[\u89c6\u9891: http://media.example.test/old.mp4]\n\n[\u56fe\u7247: https://media.example.test/new.mp4]\n\n[\u89c6\u9891: https://user:password@media.example.test/invalid.mp4]`);
   const safe = normalizeDailyPagesVideos(markdown);
