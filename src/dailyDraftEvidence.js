@@ -68,6 +68,12 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
     }
     const evidence = summary(source);
     let fixed = story.block;
+    // Use the cited rollout sentence, not the article's language or a site-wide default.
+    if (/\b(?:now|currently|it['’]s|is) available in English on personal Google accounts\b/i.test(evidence) &&
+        !/英文|英语|English/i.test(story.body)) {
+      fixed = fixed.replace(/(个人[ \t]*(?:Google[ \t]*)?账[户号]开放(?:\p{Extended_Pictographic}\uFE0F?)?。)/u,
+        '$1报道明确提到的是英语环境。');
+    }
     const price = evidence.match(/正片\s*(?:最低|低至|起价)\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*(?:s|秒)/i)?.[1];
     if (price && /样片/.test(evidence) && !/样片[^，。；\n]{0,16}\d+\s*元/.test(evidence)) {
       fixed = fixed.replace(/((?:\d+p\s*)?样片)(?:定价|价格为?)\s*\*{0,2}(\d+(?:\.\d+)?)\s*元\/秒\*{0,2}起，(?=可以)/g,

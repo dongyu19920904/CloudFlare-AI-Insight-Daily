@@ -5,6 +5,13 @@ import { dailyMediaSourceKey, extractSourcePageImages, enrichDailySourceMedia } 
 
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
 const imageResponse = () => new Response(jpeg, { headers: { 'content-type': 'image/jpeg' } });
+
+test('an author byline and a small responsive portrait are not article illustrations', () => {
+  const html = '<meta content="Stevie Bonifield" name="author"><article>' +
+    '<img alt="Stevie Bonifield" src="/byline.jpg"><img sizes="125px" src="/profile.jpg">' +
+    '<img alt="App on Mac" sizes="(max-width: 768px) 100vw, 700px" src="/app.webp"></article>';
+  assert.deepEqual(extractSourcePageImages(html,'https://news.example.org/item').map(i=>i.url),['https://news.example.org/app.webp']);
+});
 const article = (url) => `## 今日焦点\n\n### 一条新闻\n\n**判断不改。** [原文](${url})。\n\n`;
 const row = (url, html = '') => ({url, title:'原文', details:{content_html:html}});
 

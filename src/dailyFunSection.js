@@ -128,9 +128,15 @@ export function normalizeStandaloneDailyFunSection(markdown, candidates) {
   if (!section) return "";
 
   if (candidates) {
-    const allowed = new Set(candidates.map(item => normalizeCandidateUrl(getCandidateUrl(item))));
     const links = extractDailyMarkdownLinks(section);
-    if (links.length !== 1 || !allowed.has(normalizeCandidateUrl(links[0].url))) return "";
+    if (links.length !== 1) return "";
+    const source = candidates.find(item => normalizeCandidateUrl(getCandidateUrl(item)) === normalizeCandidateUrl(links[0].url));
+    if (!source) return "";
+    // A capability demo without a participant is a hypothetical, not a user testimonial.
+    if (/(?:可以|支持|也能|能够)[^。\n]{0,30}(?:上传|输入|录制|生成)/.test(source) &&
+        !/有人|实测|亲测|(?:用户|我|他|她)(?:把|用|试|上传|分享|反馈)/.test(source)) {
+      section = section.replace(/^有人把(?=[^\n]{1,160}(?:本来|原本)只(?:是)?想)/m, '想象一下，你把');
+    }
   }
 
   const sourceLinks = [...section.matchAll(/\[[^\]]+\]\(https?:\/\/[^)]+\)/g)]

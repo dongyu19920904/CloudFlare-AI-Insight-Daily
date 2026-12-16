@@ -110,6 +110,17 @@ test("buildStandaloneDailyFunPromptInput asks only for the AI fun section", () =
   assert.match(prompt, /https:\/\/x\.com\/dev\/status\/2/);
 });
 
+test("a possible use is not a reported user experience", () => {
+  const post = "Title: 音乐工具发布\nUrl: https://x.com/dev/status/7\nContent: 仅向订阅用户开放。可以上传手机录的哼唱，编出整首歌。";
+  const draft = "### 整首歌\n\n有人把手机随口哼的旋律上传给 [音乐工具](https://x.com/dev/status/7)，本来只是想试试。";
+  const result = normalizeStandaloneDailyFunSection(draft, [post]);
+  assert.match(result, /想象一下/);
+  assert.doesNotMatch(result, /有人把/);
+  assert.equal(normalizeStandaloneDailyFunSection(result, [post]),result);
+  const actual = normalizeStandaloneDailyFunSection(draft, [post + " 有人把旋律上传后测试了。"]);
+  assert.match(actual, /有人把/);
+});
+
 test("normalizeStandaloneDailyFunSection rejects source-less output", () => {
   const sourceLess = [
     "## **😄 AI趣闻**",

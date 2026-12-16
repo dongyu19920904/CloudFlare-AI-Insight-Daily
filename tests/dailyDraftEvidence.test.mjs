@@ -12,6 +12,34 @@ const excerpt = news(media, '可灵 Preview', '480p低价样片利于低成本�
 const story = '### 5. 视频模型升级\n\n据 AIBase 整理的[功能说明](' + media + ')，可先看样片。官方同时提示，多步推理稳定性仍在观察中。';
 const plan = (items, reserved = []) => ({ topCandidateItems:items, dedupeReplacementItems:[], allocation:{reserved:{news:reserved}} });
 
+test('the README platform applies to the complete project entry, not just words next to plugin', async () => {
+  const url = 'https://github.com/openai/plugins';
+  const intro = '# Plugins\n\nThis repository contains a curated collection of Codex plugin examples.';
+  const fetchImpl = async () => Response.json({download_url:'https://raw.githubusercontent.com/openai/plugins/main/README.md',content:btoa(intro)});
+  const input = '## **开源 TOP 项目**\n\n### openai/plugins：Codex 插件开发示例库\n\n' +
+    '[openai/plugins 已公开官方插件开发规范与示例代码](' + url + ')，帮助开发者为 ChatGPT 构建外部工具接入能力。仓库使用 JavaScript，当日新增 **106 Stars**，累计 **9205 Stars**。想给 ChatGPT 接入自定义工具或服务的开发者，可以从这里找到官方参考实现起步。\n\n---\n## 社媒精选\n\nChatGPT 更新';
+  const data = {project:[{url,details:{language:'JavaScript',starsToday:106,totalStars:9205}}]};
+  const {markdown} = await enrichDailySourceMedia(input,data,{},{fetchImpl});
+  const [project, next] = markdown.split('---');
+  assert.match(project,/Codex 插件开发示例/);
+  assert.doesNotMatch(project,/ChatGPT|规范|官方参考实现/);
+  for (const part of [url,'106 Stars','9205 Stars','JavaScript']) assert.ok(project.includes(part));
+  assert.equal(next,'\n## 社媒精选\n\nChatGPT 更新');
+  assert.equal((await enrichDailySourceMedia(markdown,data,{},{fetchImpl})).markdown,markdown);
+});
+
+test('a scoped English rollout stays scoped without inferring English-only from a generic article', () => {
+  const source = news(media,'Computer use','It is now available in English on personal Google accounts for users over 18.');
+  const input = top + '### 1. 电脑控制\n\n**免费开放。** [报道](' + media + ')显示，已向个人账户开放。\n\n---\n\n## 其他\n\n正文';
+  const fixed = reviewDailyDraft(input,plan([source]));
+  assert.match(fixed,/个人账户开放。[^。\n]*英语/);
+  const withIcon = input.replace('个人账户开放', '个人 Google 账户开放\u{1F193}');
+  assert.match(reviewDailyDraft(withIcon,plan([source])),/账户开放\u{1F193}。[^。\n]*英语/u);
+  assert.equal(reviewDailyDraft(fixed,plan([source])),fixed);
+  assert.equal(reviewDailyDraft(input,plan([source.replace('in English on','in English and French on')])),input);
+  assert.equal(reviewDailyDraft(input,plan([source.replace('available','not available')])),input);
+});
+
 test('media opinion is not a vendor announcement; preserve citations, supported statements and FAQ', () => {
   const faq = '\n\n## **相关问题**\n\n### 一问\n\n官方同时提示，多步推理稳定性仍在观察中。';
   const input = top + story + faq;

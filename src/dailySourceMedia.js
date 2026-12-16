@@ -46,6 +46,9 @@ function usefulImage(value, base, alt = '') {
 export function extractSourcePageImages(html, pageUrl, { readme = false } = {}) {
   const original = String(html || '');
   const clean = original.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  const meta = readme ? [] : [...clean.matchAll(/<meta\b[^>]*>/gi)].map(m => attributes(m[0]));
+  const authors = new Set(meta.filter(a => /^(?:author|parsely-author)$/i.test(a.name) && a.content)
+    .map(a => a.content.trim().toLowerCase()));
   const result = [];
   const add = (raw, origin, alt = '') => {
     const url = usefulImage(raw, pageUrl, alt);
@@ -59,6 +62,8 @@ export function extractSourcePageImages(html, pageUrl, { readme = false } = {}) 
     : /<img\b[^>]*>|<video\b[^>]*>/gi)) {
     if (match[2]) { add(match[2], 'readme', match[1]); continue; }
     const attrs = attributes(match[0]);
+    const fixedWidth = attrs.sizes?.match(/^\s*(\d+)px\s*$/i);
+    if (authors.has(attrs.alt?.trim().toLowerCase()) || (!readme && fixedWidth && Number(fixedWidth[1]) < 160)) continue;
     if ((attrs.width && Number(attrs.width) < 160) || (attrs.height && Number(attrs.height) < 90)) continue;
     if (/avatar|logo|sponsor|related|recommend|most.read/i.test(`${attrs.class || ''} ${attrs.alt || ''}`)) continue;
     const srcset = attrs['data-srcset'] || attrs.srcset || '';
@@ -67,11 +72,8 @@ export function extractSourcePageImages(html, pageUrl, { readme = false } = {}) 
     add(attrs['data-src'] || attrs['data-original'] || attrs.poster || srcsetUrl || attrs.src,
       readme ? 'readme' : attrs.poster ? 'video-poster' : 'article', attrs.alt);
   }
-  if (!readme) {
-    for (const match of clean.matchAll(/<meta\b[^>]*>/gi)) {
-      const attrs = attributes(match[0]);
-      if (/^(?:og:image(?::secure_url)?|twitter:image(?::src)?)$/i.test(attrs.property || attrs.name || '')) add(attrs.content, 'article-cover');
-    }
+  for (const attrs of meta) {
+    if (/^(?:og:image(?::secure_url)?|twitter:image(?::src)?)$/i.test(attrs.property || attrs.name || '')) add(attrs.content, 'article-cover');
   }
   return result.sort((a, b) => Number(a.origin === 'video-poster') - Number(b.origin === 'video-poster')).slice(0, 5);
 }
@@ -93,6 +95,25 @@ async function boundedText(response, maxBytes = 768000) {
     }
     return text + decoder.decode();
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+// A README that only promises examples cannot establish an integration contract.
+function verifiedPluginEntry(block, repo, url, platform, details = {}) {
+  const platforms = block.match(/\b(?:ChatGPT|Claude Code|Gemini|Codex)\b/gi) || [];
+  const conflict = platforms.some(name => name.toLowerCase() !== platform.toLowerCase());
+  if (!conflict && platforms.length && !/规范|标准写法|调用链|注册并对接|适配平台/.test(block)) return block;
+  const stats = [];
+  if (/^[\w.+#-]{1,30}$/.test(details.language || '')) stats.push('仓库使用 ' + details.language);
+  for (const [field, label] of [['starsToday', '今日新增'], ['totalStars', '累计']]) {
+    const n = details[field];
+    if (Number.isSafeInteger(n) && n >= 0) stats.push(label + ' **' + n + ' Stars**');
+  }
+  const originalStats = block.match(/(?:今日|当日)?新增\s*\*{0,2}[\d,]+ Stars?\*{0,2}/i)?.[0];
+  if (!stats.length && originalStats) stats.push(originalStats);
+  const tail = block.match(/(?:\s*---)?\s*$/)[0];
+  return '### ' + repo + '：' + platform + ' 插件开发示例\n\n' +
+    '想接入 ' + platform + ' 插件，可以先看 [' + repo + ' 收录的插件示例](' + url + ')。' +
+    (stats.length ? stats.join('，') + '。' : '') + tail;
 }
 
 export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {}, dependencies = {}) {
@@ -188,19 +209,7 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
           if (target.projectBlock && title.toLowerCase().startsWith(repo[1].toLowerCase() + '：')) {
             const intro = text.slice(0, 800).trim().replace(/^#[^\n]*\s+/, '').match(/^This (?:repository|repo) (?:contains|provides) (?:a (?:curated )?collection of )?(Codex|ChatGPT|Claude Code|Gemini) plugin examples\.(?:\s*\n|$)/);
             if (intro && !/并非|不是|不支持|不同于|对比|兼容|迁移|而非|区别/.test(target.projectBlock)) {
-              const corrected = target.projectBlock
-                .replace(/接入 (?:OpenAI|Google|Anthropic) 插件能力(?=\r?\n)/g, intro[1] + ' 插件开发示例')
-                .replace(/展示了如何向 (?:OpenAI|Google|Anthropic) 插件系统注册并对接外部工具/g,
-                  '收录了一组 ' + intro[1] + ' 插件示例')
-                .replace(/想为自己的 Web 服务接入 [\w ]+ 插件调用链的开发者[^。\n\[]*。仓库简介未注明适配平台细节，以实际 README 为准。/g,
-                  '想写 ' + intro[1] + ' 插件，可以先对照仓库里的示例。')
-                .replace(/(?:OpenAI|Google|Anthropic) (?:官方(?:维护的)?)?插件开发示例/g, intro[1] + ' 插件开发示例')
-                .replace(/插件接入规范/g, '插件示例的组织方式')
-                .replace(/希望在自有应用中集成 (?:OpenAI|Google|Anthropic) 插件能力的 Web 开发者，[^。\n\[]{0,90}接口调用格式。/g,
-                  () => '想写 ' + intro[1] + ' 插件，可以先对照仓库里的示例。')
-                .replace(/\b(?:ChatGPT|Codex|Claude Code|Gemini)(?= *插件)/gi, intro[1])
-                .replace(/插件(?:系统的)?参考实现(?:和|与)(?:接入规范|规范说明)|插件示例与规范/g, '插件开发示例')
-                .replace(/插件开发标准写法/g, '插件开发方法');
+              const corrected = verifiedPluginEntry(target.projectBlock, repo[1], link.url, intro[1], item?.details);
               if (corrected !== target.projectBlock) {
                 target.corrected = corrected;
                 row.title = corrected.split(/\r?\n/, 1)[0].slice(4);
