@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDailyRadar } from '../src/dailyRadar.js';
 import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
-import { getDailyPromptPlan } from '../src/dailyGenerationPromptInput.js';
+import { buildDailyGenerationPromptInput, getDailyPromptPlan } from '../src/dailyGenerationPromptInput.js';
 
 const now = Date.parse('2026-12-16T01:00:00Z');
 const briefUrl = 'https://news.learnprompt.pro/data/daily-brief.json';
@@ -92,6 +92,30 @@ test('require a dated substantial official excerpt and choose one actionable sto
   assert.equal((await replay({ ...opts, previous:[{title:stories[2].title}] })).items.length,0);
   assert.equal((await replay({index:[story],previous:[{urlKey:'github.blog/changelog/2026-12-15-copilot-use'}]})).items.length,0);
   assert.equal((await replay({index:[story],previous:[{title:'GitHub Copilot 云端会话支持电脑操作'}]})).items.length,0);
+});
+
+test('a customer headline cannot supply an approval rule missing from the RSS evidence', async () => {
+  const story = candidate('https://openai.com/business/customer-stories/meesho-code-review-codex/',
+    stories[2].title, 'Built with GPT‑6.1 Sol and the Codex SDK, Meesho’s code review system checks for proven bugs and flags higher-risk changes for human review.');
+  const sample = { index:[story], rss:[story] };
+  const { items } = await replay(sample);
+  assert.equal(items[0].title, story.title);
+  assert.equal((await replay({ ...sample, previous:[{ title:story.title }] })).items.length, 0);
+  const prompt = news => {
+    const selected = buildDailyPromptSelection({ news }, {});
+    return buildDailyGenerationPromptInput(selected.selectedContentItems, selected.dailyFunContentItems);
+  };
+  const input = prompt(items);
+  assert.ok(input.includes(story.url) && input.includes(story.description));
+  assert.doesNotMatch(input, /clear low-risk pull requests/i);
+  assert.match(input, /仅有官方摘要/);
+  assert.match(input, /个人自述写成个例.*净值为负.*项目简介/);
+  const ordinary = prompt([{ ...items[0], details:{} }]);
+  assert.ok(ordinary.includes(story.title));
+  assert.doesNotMatch(ordinary, /仅有官方摘要/);
+  const release = prompt((await replay({ index:[stories[0]] })).items);
+  assert.ok(release.includes(stories[0].title));
+  assert.match(release, /仅有官方摘要/);
 });
 
 test('do not displace existing choices, fun or a full prompt; a GitHub changelog is not a repository', async () => {

@@ -586,15 +586,23 @@ function buildDailyPromptCandidate(item) {
   const mediaPlaceholders = extractMediaPlaceholdersFromHtml(stableContentHtml);
   const itemHasMedia = mediaPlaceholders.length > 0;
   const articleEvidence = item.details?.articleEvidence;
+  const radarSummary = item.details?.sourceKind === 'radar-official' && !articleEvidence?.excerpt;
   const factualContentHtml = stableContentHtml.replace(/<img\b[^>]*>|<video\b[^>]*>[\s\S]*?<\/video>/gi, '');
   const plainTextContent = truncatePromptText(articleEvidence?.excerpt || stripHtml(factualContentHtml) || item.description,
     articleEvidence?.excerpt ? 1600 : 500);
   let itemText = "";
 
   switch (sourceType) {
-    case "news":
-      itemText = `News Title: ${item.title}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
+    case "news": {
+      // Keep the original headline for matching, but don't turn a case-study teaser into a rule.
+      const caseStudy = radarSummary && item.url.startsWith('https://openai.com/business/customer-stories/');
+      const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
+      itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
+      if (radarSummary) {
+        itemText += "\nEvidence Scope: 仅有官方摘要，非全文。只写摘要明示的动作与限制，不推断审批条件、适用范围或效果。";
+      }
       break;
+    }
     case "project":
       itemText = `Project Name: ${item.title}\nSource: ${item.source || "Unknown"}\nPublished: ${item.published_date}\nUrl: ${item.url}\nOwner: ${item.details?.owner || "Unknown"}\nLanguage: ${item.details?.language || "Unknown"}\nStars Today: ${item.details?.starsToday || "Unknown"}\nTotal Stars: ${item.details?.totalStars || "Unknown"}\nDescription: ${truncatePromptText(item.description)}`;
       if (item.details?.sourceKind === "trending-daily" || /GitHub\s+Trending/i.test(String(item.source || ""))) {
