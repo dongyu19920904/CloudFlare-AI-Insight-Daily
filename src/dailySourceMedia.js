@@ -189,6 +189,11 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
             const intro = text.slice(0, 800).trim().replace(/^#[^\n]*\s+/, '').match(/^This (?:repository|repo) (?:contains|provides) (?:a (?:curated )?collection of )?(Codex|ChatGPT|Claude Code|Gemini) plugin examples\.(?:\s*\n|$)/);
             if (intro && !/并非|不是|不支持|不同于|对比|兼容|迁移|而非|区别/.test(target.projectBlock)) {
               const corrected = target.projectBlock
+                .replace(/接入 (?:OpenAI|Google|Anthropic) 插件能力(?=\r?\n)/g, intro[1] + ' 插件开发示例')
+                .replace(/展示了如何向 (?:OpenAI|Google|Anthropic) 插件系统注册并对接外部工具/g,
+                  '收录了一组 ' + intro[1] + ' 插件示例')
+                .replace(/想为自己的 Web 服务接入 [\w ]+ 插件调用链的开发者[^。\n\[]*。仓库简介未注明适配平台细节，以实际 README 为准。/g,
+                  '想写 ' + intro[1] + ' 插件，可以先对照仓库里的示例。')
                 .replace(/(?:OpenAI|Google|Anthropic) (?:官方(?:维护的)?)?插件开发示例/g, intro[1] + ' 插件开发示例')
                 .replace(/插件接入规范/g, '插件示例的组织方式')
                 .replace(/希望在自有应用中集成 (?:OpenAI|Google|Anthropic) 插件能力的 Web 开发者，[^。\n\[]{0,90}接口调用格式。/g,

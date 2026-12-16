@@ -508,12 +508,12 @@ function detailPage(productUrl, name) {
 }
 
 async function replayFeature({ title = 'OpenAI 发布 Paperplane', summary = 'ChatGPT 网页端能整理草稿。',
-  question = 'ChatGPT 能整理草稿吗？', extra = [], recent = [], unavailable = [], sold = [], missing = false } = {}) {
+  question = 'ChatGPT 能整理草稿吗？', extra = [], recent = [], unavailable = [], sold = [], missing = false, source = '' } = {}) {
   const names = ['ChatGPT Plus 成品号', 'ChatGPT Pro 续费', 'ChatGPT API 中转', 'Claude Pro 续费', 'Gemini Pro 成品号'];
   const products = names.map((name, i) => ({ name, url: nov22Catalog + '/feature-' + i }));
   const posts = [title, ...extra].map((heading, i) => ({
-    heading, url: 'https://example.org/news/' + i,
-    text: 'News Title: ' + heading + '\nUrl: https://example.org/news/' + i + '\nContent Summary: ' + (i ? heading : summary),
+    heading, url: !i && source || 'https://example.org/news/' + i,
+    text: 'News Title: ' + heading + '\nUrl: ' + (!i && source || 'https://example.org/news/' + i) + '\nContent Summary: ' + (i ? heading : summary),
   }));
   const body = '## 今日焦点 TOP 10\n\n' + posts.map(({ heading, url }, i) =>
     '### ' + (i + 1) + '. ' + heading + '\n\n[新功能介绍](' + url + ')\n\n').join('');
@@ -555,6 +555,18 @@ test('unknown feature: article, catalog and final FAQ agree without naming the f
     assert.doesNotMatch(result.markdown, /Plus|保证开通/);
     assert.equal((await replayFeature({summary,recent:[1]})).links.length, 0);
   }
+});
+
+test('use the official rollout plan, not a later Business example or another feature on a comparison post', async () => {
+  const input = {title:'Email your dot on ChatGPT Plus', question:'ChatGPT 的 dot 邮件功能，Plus 用户能用吗？',
+    source:'https://help.openai.com/en/articles/6825453-chatgpt-release-notes',
+    summary:'We’re rolling out email for dots on ChatGPT Plus. On Plus, Pro, and Business, you can also ask about a team dinner.'};
+  const result = await replayFeature(input);
+  assert.equal(result.scene.scene.sourceUrl, input.source);
+  assert.match(result.links[0].url, /feature-0$/);
+  assert.equal((await replayFeature({...input,recent:[0]})).links.length,0);
+  assert.equal((await replayFeature({...input,summary:'ChatGPT Business only.'})).links.length,0);
+  assert.equal((await replayFeature({title:'Freefall 对比',summary:'Skydive 集成于 ChatGPT，操作屏幕。'})).links.length,0);
 });
 
 test('a model guess, company name or different product cannot establish eligibility', async () => {

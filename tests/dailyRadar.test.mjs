@@ -212,3 +212,15 @@ test('a speculative quota question and a recycled old survey do not take slots f
   assert.equal(key('OpenAI发布Skydive，能实时操作电脑'),key('OpenAI 发布革命性的新产品 Skydive 跳伞'));
   assert.notEqual(key('OpenAI 发布 Aurora 2'),key('OpenAI 发布 Aurora 3'));
 });
+
+test('a second account cannot put a supplemental social launch back in a TOP replacement slot', () => {
+  const news = Array.from({length:10}, (_,i) => 'News Title: Story ' + i + '\nUrl: https://example.org/news/' + i);
+  const post = (i, title) => 'socialMedia Post by author' + i + '\nTitle: ' + title +
+    '\nUrl: https://x.com/author' + i + '/status/12345670' + i + '\nContent: ' + title;
+  const social = post(1, 'OpenAI发布Skydive，能实时操作电脑');
+  const duplicate = post(2, 'OpenAI 发布革命性的新产品 Skydive 跳伞');
+  const plan = getDailyPromptPlan(news, [post(0, '趣闻'), social, duplicate, post(3, '另一个独立实测')]);
+  assert.ok(plan.socialSectionItems.includes(social));
+  assert.equal(plan.topCandidateItems.length,10);
+  assert.ok(!plan.dedupeReplacementItems.includes(duplicate));
+});

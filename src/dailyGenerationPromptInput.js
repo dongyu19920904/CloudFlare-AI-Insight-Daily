@@ -317,14 +317,14 @@ function selectSupplementalDailyTopBackupItems(
       .map((item) => String(item || "").trim())
       .filter(Boolean)
   );
-  const seenUrls = new Set(
-    (selectedContentItems || []).map(getDailyPromptItemUrl).filter(Boolean)
-  );
+  // A supplemental social story already owns its event, even if another
+  // account posted a different URL that could otherwise be a TOP backup.
+  const seenUrls = new Set([...excludedItems].map(getDailyPromptItemUrl).filter(Boolean));
   const seenFingerprints = new Set(
-    (selectedContentItems || []).map(getDailyPromptItemFingerprint).filter(Boolean)
+    [...excludedItems].map(getDailyPromptItemFingerprint).filter(Boolean)
   );
   const seenEventKeys = new Set(
-    (selectedContentItems || []).map(getDailyPromptItemEventKey).filter(Boolean)
+    [...excludedItems].map(getDailyPromptItemEventKey).filter(Boolean)
   );
   const backupItems = [];
 
@@ -432,7 +432,7 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     "候选编号、筛选数量、淘汰原因和补位过程只用于内部选择，绝不能写进最终正文。TOP 按下面给出的候选顺序写，不要把尾部的个人体验或小工具提升为第一条；替换素材放在被替换的位置。",
     "每条焦点正文必须把该候选的 Url 字段原样写进 [关键事实](原始地址)。摘要内提及的仓库、引用帖、图片不能代替该字段；换素材时正文和链接一起换。",
     ...(topCandidateItems.some(item => item.includes("Evidence Scope:")) ? [
-      "来自不同语种的候选按同一标准写。不要因英文材料而改用其他栏目里的中文转述。用简洁中文讲清谁今天能做什么，再讲一个有原文支持的操作、限制或前后差别。不要写‘仅有摘要’等编审说明。",
+      "来自不同语种的候选按同一标准写。不要因英文材料而改用其他栏目里的中文转述。先说谁能做什么，再给一个原文支持的具体操作。保留语言、地区、计费和分批推送限制；rolling out 不能写成全量，原文的 today 不是日报当天。链接圈动作，不复述标题。不要写‘仅有摘要’等编审说明。",
       "一个产品更新只占一次。演示和评论不能再单独复述同一功能。不要照译外媒标题，也不要把媒体报道说成官方宣布。",
     ] : []),
     "标题和首句也要保留证据边界。个人自述写成个例，估算注明估算；净值为负只说明反对多于支持，不能据此说过半。项目简介没写适配平台就别猜。事实与限制分成短句，不靠推断补字数。",

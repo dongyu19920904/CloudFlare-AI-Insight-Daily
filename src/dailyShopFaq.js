@@ -970,6 +970,7 @@ function faqEvidence(title, text) {
 }
 
 function matchesDelivery(scene, name) {
+  if (scene.rolloutPlan && !new RegExp('\\b' + scene.rolloutPlan + '\\b', 'i').test(name)) return false;
   if (scene.tier && !new RegExp('\\b' + scene.tier + '\\b', 'i').test(name)) return false;
   if (scene.miniMaxComparison) {
     const models = miniMaxCodingModels(name);
@@ -1097,7 +1098,14 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
   const candidates = publishedSources.flatMap((evidence) => {
     const { title, text, sourceUrl } = evidence;
     const { visible, primary, tier } = verifyDelivery ? faqEvidence(title, text) : { visible: text.replace(/^Url:.*$/gmi, '') };
-    if (verifyDelivery && (/\bSkydive\b/i.test(title) || (skydiveDraft && cited(evidence)))) return [];
+    if (verifyDelivery && (/\bSkydive\b/i.test(visible) || (skydiveDraft && cited(evidence)))) return [];
+    // A changelog may mention Business for a second capability, or just a team
+    // dinner. Scope the offer to an explicitly confirmed rollout, not that aside.
+    const namedPlan = verifyDelivery && !tier &&
+      sourceUrl === 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes' &&
+      title.match(/\b(?:on|for) ChatGPT (Plus|Pro)$/i)?.[1];
+    const rolloutPlan = namedPlan && new RegExp('^Content Summary: We[’\\x27]re rolling out [^.\\n]{1,140} (?:on|for|to) ChatGPT ' +
+      namedPlan + '\\.', 'im').test(text) ? namedPlan : '';
     const googleRecovery = verifyDelivery && isGeminiAccountRecovery(title);
     const exactFaq = topic => cited(evidence) && matchesDailyFaqTopic(faqQuestion, topic.name);
     return TOPICS.filter((topic) => context.topics.includes(topic.name) && topic.pattern.test(visible) &&
@@ -1115,7 +1123,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         if (verifyDelivery && topic.name === 'MiniMax' && (!miniMaxComparison ||
             (originalFaq && (!faqMatch || !isFocusedMiniMaxFaq(originalFaq, faqQuestion, faqSources.size))))) return [];
         return [{ topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch, tier: verifyDelivery ? tier : '',
-          useText: accountRecovery ? 'Gemini 续费' : miniMaxComparison ? 'MiniMax 编程工作流 API' :
+          rolloutPlan,
+          useText: rolloutPlan ? title : accountRecovery ? 'Gemini 续费' : miniMaxComparison ? 'MiniMax 编程工作流 API' :
             verifyDelivery ? visible + (faqMatch && /续费|到期|充值/.test(faqQuestion) ? ' 续费' : '') :
             faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
           accountRecovery, miniMaxModel, miniMaxComparison,

@@ -81,6 +81,12 @@ test('the exact README can specify a missing platform without a guessed integrat
   assert.match(markdown,/openai\/plugins：Codex 插件开发示例/);
   assert.doesNotMatch(markdown,/接入规范/);
   assert.ok(markdown.includes(url) && markdown.includes('106 Stars'));
+  const alternate = '## **开源 TOP 项目**\n\n### openai/plugins：接入 OpenAI 插件能力\n\n[示例代码](' + url +
+    ')展示了如何向 OpenAI 插件系统注册并对接外部工具。今日新增 **106 Stars**。想为自己的 Web 服务接入 Codex 插件调用链的开发者可以从这里起步。仓库简介未注明适配平台细节，以实际 README 为准。';
+  const fixed = await enrichDailySourceMedia(alternate,{project:[{url}]},{},{fetchImpl});
+  assert.match(fixed.markdown,/openai\/plugins：Codex 插件开发示例/);
+  assert.doesNotMatch(fixed.markdown,/注册并对接|适配平台|调用链/);
+  assert.ok(fixed.markdown.includes(url) && fixed.markdown.includes('106 Stars'));
 });
 
 const feature = 'https://openai.com/business/customer-stories/meesho-code-review-codex';
