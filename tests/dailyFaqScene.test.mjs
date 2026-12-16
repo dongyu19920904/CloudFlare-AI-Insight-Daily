@@ -480,6 +480,78 @@ function detailPage(productUrl, name) {
     skus: [{ is_active: true, is_sold_out: false, stock_status: 'in_stock' }] } });
 }
 
+async function replayFeature({ title = 'OpenAI 发布 Paperplane', summary = 'ChatGPT 网页端能整理草稿。',
+  question = 'ChatGPT 能整理草稿吗？', extra = [], recent = [], unavailable = [], sold = [], missing = false } = {}) {
+  const names = ['ChatGPT Plus 成品号', 'ChatGPT Pro 续费', 'ChatGPT API 中转', 'Claude Pro 续费', 'Gemini Pro 成品号'];
+  const products = names.map((name, i) => ({ name, url: nov22Catalog + '/feature-' + i }));
+  const posts = [title, ...extra].map((heading, i) => ({
+    heading, url: 'https://example.org/news/' + i,
+    text: 'News Title: ' + heading + '\nUrl: https://example.org/news/' + i + '\nContent Summary: ' + (i ? heading : summary),
+  }));
+  const body = '## 今日焦点 TOP 10\n\n' + posts.map(({ heading, url }, i) =>
+    '### ' + (i + 1) + '. ' + heading + '\n\n[新功能介绍](' + url + ')\n\n').join('');
+  const draft = body + (question ? '## 相关问题\n\n### ' + question + '\n\n[报道](' + posts[0].url + ')介绍了操作。' : '');
+  const calls = [];
+  const fetchImpl = async url => {
+    calls.push(url);
+    if (url.endsWith('/sitemap.xml')) return new Response('<urlset>' + [nov22Catalog, ...products.map(p => p.url)]
+      .map(x => '<url><loc>' + x + '</loc></url>').join('') + '</urlset>');
+    if (url === nov22Catalog) return new Response('<link rel="canonical" href="' + url + '">' +
+      products.map(p => '<a href="' + p.url + '">' + p.name + '</a>').join(''));
+    if (url.includes('/public/products?')) return Response.json({ data: sold.map(i => ({slug:'feature-' + i,is_sold_out:true})) });
+    for (const [i, product] of products.entries()) {
+      if (url === product.url) return unavailable.includes(i) ? new Response(null, {status:503}) : stockPage(url, product.name);
+      if (url === product.url.replace('/products/', '/api/v1/public/products/')) return detailPage(product.url, product.name);
+    }
+    return new Response(null, {status:404});
+  };
+  const items = posts.map(p => p.text);
+  const ctx = await loadDailyShopContext(items, { fetchImpl });
+  const scene = await loadDailyFaqSceneContext(draft, items, { ...ctx, faqHistoryUnavailable:missing,
+    recentFaqs: recent.map(i => ({productUrls:[products[i].url]})) }, {verifyDelivery:true,fetchImpl});
+  const result = await ensureDailyFaqProductLinks(draft, scene, {fetchImpl});
+  assert.ok(result.markdown.startsWith(body));
+  assert.ok((scene.delivery.checkedOffers || 0) <= 3);
+  assert.equal((result.markdown.match(/www\.aivora\.cn\/products\//g) || []).length, result.links.length);
+  return { ...result, calls, scene };
+}
+
+test('unknown feature: article, catalog and final FAQ agree without naming the feature in the code', async () => {
+  for (const title of ['OpenAI 发布 Paperplane', '云笺开始测试', 'OpenAI 发布新功能']) {
+    const result = await replayFeature({title, question:''});
+    assert.match(result.links[0].url, /feature-0$/);
+  }
+  for (const summary of ['ChatGPT 仅限 Pro 用户使用。', '仅对 ChatGPT Pro 开放。', 'ChatGPT Pro-only feature.']) {
+    const result = await replayFeature({summary});
+    assert.match(result.links[0].url, /feature-1$/);
+    assert.doesNotMatch(result.markdown, /Plus|保证开通/);
+    assert.equal((await replayFeature({summary,recent:[1]})).links.length, 0);
+  }
+});
+
+test('a model guess, company name or different product cannot establish eligibility', async () => {
+  for (const opts of [{summary:'OpenAI 更新了工具。'}, {summary:'仅限 ChatGPT Enterprise。'},
+    {title:'Anthropic 公司公告',summary:'人员调整。'}, {summary:'支持 ChatGPT 和 Gemini。'}, {missing:true}]) {
+    assert.equal((await replayFeature(opts)).links.length, 0, JSON.stringify(opts));
+  }
+  const native = await replayFeature({summary:'ChatGPT 不需要购买 API，也不需要 Team 账号。'});
+  assert.match(native.links[0].url, /feature-0$/);
+  const relay = await replayFeature({summary:'通过 ChatGPT API 接入。'});
+  assert.match(relay.links[0].url, /feature-2$/);
+  assert.match(relay.markdown, /中转不是官网会员/);
+});
+
+test('failed featured offers rotate to a different cited story and do not repeat known sold out URLs', async () => {
+  const next = await replayFeature({title:'OpenAI 发布 Skydive',question:'ChatGPT 的 Skydive 需要什么账号？',
+    extra:['Claude 新增文档预览']});
+  assert.match(next.links[0].url, /feature-3$/);
+  assert.ok(next.markdown.split('相关问题').at(-1).includes('https://example.org/news/1'));
+  const unavailable = await replayFeature({sold:[0],unavailable:[1],extra:['Gemini 上线图片工具']});
+  assert.match(unavailable.links[0].url, /feature-4$/);
+  assert.ok(!unavailable.calls.some(x => x.endsWith('feature-0')));
+  assert.equal(unavailable.scene.delivery.selection.failures['delivery-or-stock'],1);
+});
+
 async function replayNov22({ fetchImpl, generateContentWithTransportFallback, body = nov22Body, items = nov22Items }) {
   const shop = await loadDailyShopContext(items, { fetchImpl });
   return runOptional({

@@ -261,7 +261,7 @@ function matchesProductTopic(topic, name) {
 function positiveUseText(text) {
   return String(text || '').replace(/^(?:Url|Source|Published|Owner|Language|Stars Today|Total Stars|Placement Hint):.*$/gmi, '')
     .replace(/https?:\/\/[^\s)]+/gi, '').replace(
-    /(?:并不是|不是|并非|而非|无需|不需要|不使用|不涉及|不用|不走|不含|不带|不支持|不提供|非)\s*(?:(?:通过|使用|编程|走|用|Google)\s*)?(?:API(?:\s*(?:Key|密钥|接口))?(?:\s*中转)?|密钥|接口|中转|Antigravity|反重力)(?:\s*(?:账号|会员|服务|界面|接口))?/gi, ''
+    /(?:并不是|不是|并非|而非|无需|不需要|不使用|不涉及|不用|不走|不含|不带|不支持|不提供|非)\s*(?:(?:购买|开通|通过|使用|编程|走|用|Google)\s*)?(?:Team|Business|Enterprise|企业版|团队版|API(?:\s*(?:Key|密钥|接口))?(?:\s*中转)?|密钥|接口|中转|Antigravity|反重力)(?:\s*(?:账号|会员|服务|界面|接口))?/gi, ''
   ).replace(/\b(?:not(?:\s+an?)?|without)\s+(?:API(?:\s*Key)?(?:\s+relay)?|Antigravity)\b/gi, '')
     .replace(/\bAntigravity\s+(?:is\s+)?(?:not\s+(?:used|required|supported|available|included)|excluded|unavailable)\b/gi, '');
 }
@@ -407,8 +407,10 @@ async function addPublicCatalogProducts(context, fetchImpl, timeoutMs) {
     const allowed = new Set(context.productUrls);
     const rows = JSON.parse(await fetchText(fetchImpl, PUBLIC_PRODUCTS_URL, timeoutMs)).data;
     for (const item of (Array.isArray(rows) ? rows.slice(0, 50) : [])) {
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug || '') || item.is_sold_out !== false) continue;
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug || '')) continue;
       const url = `${CATALOG_URL}/${item.slug}`;
+      if (item.is_sold_out === true) candidates.delete(url);
+      if (item.is_sold_out !== false) continue;
       const name = readableText(item.title?.['zh-CN']);
       if (name && allowed.has(url)) candidates.set(url, { url, name });
     }
@@ -911,6 +913,11 @@ function sceneFallback(scene, originalFaq) {
     : /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' + link + '。'
     : /续费|充值/.test(product.name) ? '原账号能用、会员快到期，再看' + link + '的续费说明。'
     : '本来就需要单独一个账号，再看' + link + '的交付说明。';
+  if (scene.tier && !relay) {
+    return header + '### ' + topic + ' 的新功能，先看套餐还是直接续费？\n\n' +
+      '**先对档位，再看入口。** ' + source + '提到了 ' + scene.tier +
+      '。先在自己的订阅页核对套餐，再看客户端有没有入口。' + requirement + '续费不保证提前开放。';
+  }
   const existingQuestion = originalFaq?.match(/^###\s+([^\r\n]+)/m)?.[1] ||
     originalFaq?.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1] || '';
   if (!scene.useVerifiedCopy && originalFaq && matchesDailyFaqTopic(existingQuestion, topic, product) &&
@@ -924,7 +931,21 @@ function sceneFallback(scene, originalFaq) {
     '**先用原账号试一个小任务。** 想知道从哪开始，参考' + source + '；能否用，要看自己的账号界面。' + requirement;
 }
 
+// The cited source, not the generated question, establishes the product and plan.
+function faqEvidence(title, text) {
+  const summary = text.split(/^(?:Content(?: Summary)?|Description):[ \t]*/im).slice(1).join(' ')
+    .replace(/^(?:Url|Link|Source|Author|Owner|Published):.*$/gmi, '').replace(/https?:\/\/\S+/g, '');
+  const focus = value => value.split(/[；;。！!?\n]\s*(?:另一家|另一个|另据|此外|同期|与此同时|其他公司)/, 1)[0];
+  const visible = positiveUseText(focus(title) + '\n' + focus(summary));
+  const named = topic => topic.name === 'Claude' ? /claude/i : topic.pattern;
+  const headline = TOPICS.filter(topic => named(topic).test(focus(title)));
+  const primary = headline.length ? headline : TOPICS.filter(topic => named(topic).test(visible));
+  const only = visible.match(/(?:仅(?:限|面向|对|向|支持|供|开放给)?|只(?:限|向|对|供|支持|面向)|(?<!不)需要|必须(?:是|订阅)?|requires?|exclusive to)\s*(?:(?:ChatGPT|Claude|Gemini|Google AI|Grok)\s*)?\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)\b|\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)[ -]only\b/i);
+  return { visible, primary: !headline.length && primary.length > 1 ? [] : primary, tier: only?.[1] || only?.[2] || '' };
+}
+
 function matchesDelivery(scene, name) {
+  if (scene.tier && !new RegExp('\\b' + scene.tier + '\\b', 'i').test(name)) return false;
   if (scene.miniMaxComparison) {
     const models = miniMaxCodingModels(name);
     return models.includes(scene.miniMaxComparison) && !models.includes(scene.miniMaxModel);
@@ -982,8 +1003,9 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
 
   // A feature launch may name OpenAI, not ChatGPT. Bind the exact cited story
   // before the general Plus-first ranking, including when all Pro offers are used.
-  if (verifyDelivery && /\bSkydive\b/i.test(faqQuestion) && /ChatGPT/i.test(faqQuestion) &&
-      /账号|账户|套餐|会员|订阅|\b(?:Plus|Pro)\b/i.test(faqQuestion)) {
+  const skydiveDraft = verifyDelivery && /\bSkydive\b/i.test(faqQuestion) && /ChatGPT/i.test(faqQuestion) &&
+      /账号|账户|套餐|会员|订阅|\b(?:Plus|Pro)\b/i.test(faqQuestion);
+  async function selectSkydive() {
     const story = publishedSources.find(item => cited(item) && !isUsed(item) &&
       originalLinks.has(faqSourceKey(item.sourceUrl)) && isSkydiveStory(item.title));
     if (!story || isRepeatedDailyFaq(faqQuestion, 'ChatGPT', recent)) return withoutOffer('skydive-source-unavailable');
@@ -993,7 +1015,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       rankProducts(rule, '续费', context.products, recent)
         .filter(item => context.productUrls?.includes(item.url) && SKYDIVE_PRO.test(item.name))
         .sort((a, b) => Number(a.name.match(SKYDIVE_PRO)[1]) - Number(b.name.match(SKYDIVE_PRO)[1]))
-        .slice(0, MAX_OFFER_CHECKS);
+        .slice(0, publishedSources.some(item => !cited(item) && !isUsed(item)) ? MAX_OFFER_CHECKS - 1 : MAX_OFFER_CHECKS);
     selection.shortlistedOffers = offers.length;
     let checkedOffers = 0;
     for (const offer of offers) {
@@ -1007,6 +1029,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     }
     return withoutOffer('skydive-no-verified-offer', {sourceOnly:skydiveFaq(story.sourceUrl), checkedOffers});
   }
+  let deferred = skydiveDraft ? await selectSkydive() : null;
+  if (deferred?.scene) return deferred;
 
   const renameSource = verifyDelivery && publishedSources.find((evidence) =>
     !isUsed(evidence) && isGrokBuildRename(evidence.title) &&
@@ -1033,24 +1057,25 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       }
       const copy = renderGrokBuildFaq(renameSource.sourceUrl, free, product);
       const checkedOffers = selection.shortlistedOffers;
-      if (!product) return withoutOffer('grok-build-no-verified-offer', { sourceOnly: copy, checkedOffers });
-      return { ...context, scene: { topic: 'Grok', product, sourceUrl: renameSource.sourceUrl, useVerifiedCopy: true },
+      if (!product) deferred = withoutOffer('grok-build-no-verified-offer', { sourceOnly: copy, checkedOffers });
+      else return { ...context, scene: { topic: 'Grok', product, sourceUrl: renameSource.sourceUrl, useVerifiedCopy: true },
         delivery: { fallback: copy, selection, checkedOffers } };
     }
   }
 
-  if (context.faqHistoryUnavailable) return withoutOffer('published-faq-history-unavailable');
-  if (!context.catalogUrl || !context.topics?.length) return withoutOffer('verified-catalog-unavailable');
+  if (context.faqHistoryUnavailable) return deferred || withoutOffer('published-faq-history-unavailable');
+  if (!context.catalogUrl || !context.topics?.length) return deferred || withoutOffer('verified-catalog-unavailable');
   const candidates = publishedSources.flatMap((evidence) => {
     const { title, text, sourceUrl } = evidence;
-    const visible = text.replace(/^Url:.*$/gmi, '');
+    const { visible, primary, tier } = verifyDelivery ? faqEvidence(title, text) : { visible: text.replace(/^Url:.*$/gmi, '') };
+    if (verifyDelivery && (/\bSkydive\b/i.test(title) || (skydiveDraft && cited(evidence)))) return [];
     const googleRecovery = verifyDelivery && isGeminiAccountRecovery(title);
     const exactFaq = topic => cited(evidence) && matchesDailyFaqTopic(faqQuestion, topic.name);
     return TOPICS.filter((topic) => context.topics.includes(topic.name) && topic.pattern.test(visible) &&
       (!verifyDelivery || (title && !/IPO|融资|市值|估值|股价|黑洞|论文|诉讼|财报|裁员|收购|泄露|传闻/i.test(title) &&
         !(topic.name === 'Gemini' && isAccountSuspension(title) && !googleRecovery) &&
         !(/^(?:Grok|Cursor)$/.test(topic.name) && isGrokBuildRename(title)) &&
-        (topic.pattern.test(title) || /^Project Name:/im.test(text)))))
+        (primary.includes(topic) || /^Project Name:/im.test(text)))))
       .flatMap((topic) => {
         const faqMatch = exactFaq(topic);
         const accountRecovery = topic.name === 'Gemini' && googleRecovery;
@@ -1060,8 +1085,9 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
           miniMaxComparedModel(visible) === miniMaxStory.previous ? miniMaxStory.previous : '';
         if (verifyDelivery && topic.name === 'MiniMax' && (!miniMaxComparison ||
             (originalFaq && (!faqMatch || !isFocusedMiniMaxFaq(originalFaq, faqQuestion, faqSources.size))))) return [];
-        return [{ topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch,
+        return [{ topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch, tier: verifyDelivery ? tier : '',
           useText: accountRecovery ? 'Gemini 续费' : miniMaxComparison ? 'MiniMax 编程工作流 API' :
+            verifyDelivery ? visible + (faqMatch && /续费|到期|充值/.test(faqQuestion) ? ' 续费' : '') :
             faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
           accountRecovery, miniMaxModel, miniMaxComparison,
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
@@ -1074,9 +1100,9 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
   });
   const fresh = candidates.filter((candidate) => !isUsed({ keys: candidate.sourceKeys }) && !recent.some((item) =>
     (item.topic?.toLowerCase() === candidate.topic.toLowerCase() && item.theme &&
-      item.theme === getDailyFaqTheme(candidate.useText)))).sort((a, b) => b.score - a.score);
+      item.theme === getDailyFaqTheme(candidate.faqMatch ? faqQuestion : candidate.useText)))).sort((a, b) => b.score - a.score);
   selection.matchedSources = fresh.length;
-  if (!fresh.length) return withoutOffer('no-fresh-published-source');
+  if (!fresh.length) return deferred || withoutOffer('no-fresh-published-source');
   const offersFor = (candidate) => {
     const rule = TOPICS.find(topic => topic.name === candidate.topic);
     let products = context.products || [];
@@ -1095,6 +1121,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     else if (candidate.topic === 'ChatGPT' && isChatGptDictation(candidate.sourceText.split('\n')[0])) return [];
     return rankProducts(rule, candidate.dictation ? '续费' : candidate.useText, products, recent);
   };
+  const references = new Map();
   async function verifyScene({ product, ...scene }) {
     const rule = TOPICS.find((topic) => topic.name === scene.topic);
     const sourceUrl = new URL(scene.sourceUrl);
@@ -1109,8 +1136,9 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       ? 'https://help.openai.com/en/articles/7426629-why-cant-i-log-in-to-chatgpt'
       : scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(useText))
       ? 'https://antigravity.google/pricing' : FAQ_OFFICIAL_PAGES[scene.topic];
+    if (!references.has(officialUrl)) references.set(officialUrl, loadFaqReference(officialUrl, fetchImpl, timeoutMs));
     const [official, verified] = await Promise.all([
-      loadFaqReference(officialUrl, fetchImpl, timeoutMs),
+      references.get(officialUrl),
       product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, scene)
         : fetchText(fetchImpl, product.url, timeoutMs).then(html => {
           const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
@@ -1118,8 +1146,10 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         }).catch(() => null) : null,
     ]);
     const hasRecoveryEvidence = !scene.accountRecovery || (/停用|disabled/i.test(official?.text || '') && /申诉|appeal/i.test(official?.text || ''));
-    return { ...scene, official, product: verified && (!verifyDelivery || matchesDelivery(scene, verified.name)) && hasSubscriptionEvidence(rule, verified, official) && hasRecoveryEvidence &&
-      (!scene.dictation || dictationEvidence(official)) ? verified : null };
+    const rejected = !verified ? 'delivery-or-stock' : !matchesDelivery(scene, verified.name) ? 'delivery-mismatch' :
+      !hasSubscriptionEvidence(rule, verified, official) || !hasRecoveryEvidence || (scene.dictation && !dictationEvidence(official))
+        ? 'missing-evidence' : '';
+    return { ...scene, official, product: rejected ? null : verified, rejected };
   }
   const ranked = fresh.map(candidate => ({ candidate, offers: offersFor(candidate) }));
   if (!verifyDelivery) {
@@ -1153,22 +1183,28 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       }
     }
   }
-  let checkedOffers = 0;
+  let checkedOffers = deferred?.delivery.checkedOffers || 0;
+  picks.length = Math.min(picks.length, MAX_OFFER_CHECKS - checkedOffers);
+  selection.failures = {};
+  function reject(reason) {
+    selection.failures[reason] = (selection.failures[reason] || 0) + 1;
+    return null;
+  }
   async function check(pick) {
     checkedOffers++;
     const scene = await verifyScene(pick);
-    if (!scene.product) return null;
+    if (!scene.product) return reject(scene.rejected);
     // For deliveries that are easily confused, do not let prose change the verified terms.
-    scene.useVerifiedCopy = scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
+    scene.useVerifiedCopy = Boolean(scene.tier) || scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
       (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText)));
     const fallback = sceneFallback(scene, originalFaq);
     const question = fallback.match(/^###\s+([^\r\n]+)/m)?.[1] || fallback.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1];
-    if (isRepeatedDailyFaq(question, scene.topic, recent)) return null;
+    if (isRepeatedDailyFaq(question, scene.topic, recent)) return reject('repeated-question');
     return { ...context, scene, delivery: { fallback } };
   }
-  selection.shortlistedOffers = picks.length;
-  if (!picks.length) return withoutOffer('no-matching-unused-product');
+  selection.shortlistedOffers = checkedOffers + picks.length;
+  if (!picks.length) return deferred || withoutOffer('no-matching-unused-product');
   const completed = await check(picks[0]) || (await Promise.all(picks.slice(1).map(check))).find(Boolean) ||
-    withoutOffer('no-candidate-passed-offer-checks');
+    deferred || withoutOffer('no-candidate-passed-offer-checks');
   return { ...completed, delivery: { ...completed.delivery, checkedOffers, selection } };
 }
