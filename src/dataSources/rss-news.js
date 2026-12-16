@@ -59,7 +59,7 @@ function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function extractTag(block, tagNames) {
+export function extractTag(block, tagNames) {
     for (const tagName of tagNames) {
         const pattern = new RegExp(`<${escapeRegExp(tagName)}\\b[^>]*>([\\s\\S]*?)<\\/${escapeRegExp(tagName)}>`, 'i');
         const match = String(block || '').match(pattern);

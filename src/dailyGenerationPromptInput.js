@@ -232,6 +232,13 @@ export function getDailyPromptItemEventKey(item) {
   const text = raw.toLowerCase();
   const modelEventKey = getDailyModelReleaseEventKey(raw);
   if (modelEventKey) return modelEventKey;
+  // The same named launch is often posted by several accounts with different headlines.
+  const launch = getDailyPromptHeadline(raw).normalize('NFKC').match(
+    /\b(OpenAI|Anthropic|Google|Microsoft|DeepSeek)\s*(?:刚刚|正式)?(?:推出|发布|上线|开放|introduces?\s+|launches?\s+)[\u4e00-\u9fff\s「“"：:]{0,14}([a-z][a-z0-9-]{3,})(?:\s+(\d+(?:\.\d+)*))?/i
+  );
+  if (launch && !/^(?:chatgpt|claude|gemini|codex|copilot|model|models|agent|agents|gpt|google|openai|deepseek|api|new|update)$/i.test(launch[2])) {
+    return ['product-launch', launch[1], launch[2], launch[3] || ''].join(':').toLowerCase();
+  }
   if (/\bjev\b/i.test(text)) return "jev-model-launch";
   if (/claude\s+code/i.test(text) && /projects?\b/i.test(text)) return "claude-code-projects";
   if (
@@ -424,6 +431,10 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     `TOP 候选已经过程序化 AI 相关性筛选；如果其中仍有明显泛生活内容，只能用去重替换素材替换。明确 TOP 候选达到 ${DAILY_TOP_TARGET} 条时必须逐条写满 ${DAILY_TOP_TARGET} 条，不得凭主观判断自行减为 6-9 条；只有明确候选确实不足时才按实际数量输出，且不得挪用专用区素材凑数。`,
     "候选编号、筛选数量、淘汰原因和补位过程只用于内部选择，绝不能写进最终正文。TOP 按下面给出的候选顺序写，不要把尾部的个人体验或小工具提升为第一条；替换素材放在被替换的位置。",
     "每条焦点正文必须把该候选的 Url 字段原样写进 [关键事实](原始地址)。摘要内提及的仓库、引用帖、图片不能代替该字段；换素材时正文和链接一起换。",
+    ...(topCandidateItems.some(item => item.includes("Evidence Scope:")) ? [
+      "来自不同语种的候选按同一标准写。不要因英文材料而改用其他栏目里的中文转述。用简洁中文讲清谁今天能做什么，再讲一个有原文支持的操作、限制或前后差别。不要写‘仅有摘要’等编审说明。",
+      "一个产品更新只占一次。演示和评论不能再单独复述同一功能。不要照译外媒标题，也不要把媒体报道说成官方宣布。",
+    ] : []),
     "标题和首句也要保留证据边界。个人自述写成个例，估算注明估算；净值为负只说明反对多于支持，不能据此说过半。项目简介没写适配平台就别猜。事实与限制分成短句，不靠推断补字数。",
   ].join("\n");
   const numberedTopCandidates = topCandidateItems

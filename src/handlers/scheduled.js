@@ -48,7 +48,7 @@ import {
 import { createOrUpdateGitHubFile, getGitHubFileContent, getGitHubFileSha } from '../github.js';
 import { buildDailyPromptSelection } from '../dailyPromptSelection.js';
 import { groundDailyNewsSources } from '../dailyNewsGrounding.js';
-import { loadDailyRadar } from '../dailyRadar.js';
+import { loadDailyRadar, radarCoverage } from '../dailyRadar.js';
 import { selectAlternateDailySources, shouldReselectDailySources } from '../dailyAlternateSelection.js';
 import {
     buildOpportunityPaths,
@@ -1443,7 +1443,7 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
 
     let selection = buildDailyPromptSelection(allUnifiedData, env);
     if (options.groundDailyNews) {
-        // Overlap the optional pilot with grounding; never write it to the shared cache.
+        // Fetch independently from grounding. Never write radar stories to the shared cache.
         const [grounded, radar] = await Promise.all([
             groundDailyNewsSources(allUnifiedData, selection.selectedContentItems),
             dateStr === getISODate() ? loadDailyRadar(Object.values(allUnifiedData).flat(), replayItems) : null,
@@ -3138,6 +3138,9 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         }
     }
     debugInfo.dailyValidationPassed = validation.ok;
+    if (debugInfo.dailyRadar) {
+        Object.assign(debugInfo.dailyRadar, radarCoverage(dailySummaryMarkdownContent, allUnifiedData.news));
+    }
     debugInfo.dailyValidationIssues = validation.issues;
     debugInfo.dailyValidationWarnings = validation.warnings || [];
     if (!validation.ok) {

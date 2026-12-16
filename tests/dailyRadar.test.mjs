@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadDailyRadar } from '../src/dailyRadar.js';
+import { loadDailyRadar, radarCoverage } from '../src/dailyRadar.js';
 import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
-import { buildDailyGenerationPromptInput, getDailyPromptPlan } from '../src/dailyGenerationPromptInput.js';
+import { buildDailyGenerationPromptInput, getDailyPromptPlan, getDailyPromptItemEventKey } from '../src/dailyGenerationPromptInput.js';
 
 const now = Date.parse('2026-12-16T01:00:00Z');
 const briefUrl = 'https://news.learnprompt.pro/data/daily-brief.json';
+const dayUrl = 'https://news.learnprompt.pro/data/latest-24h.json';
 const github = 'https://blog.github.com/changelog/2026-12-15-copilot-use/';
 const google = 'https://blog.google/innovation-and-ai/flow/';
 const openai = 'https://openai.com/business/customer-stories/review';
@@ -30,10 +31,11 @@ async function replay({ index = stories, rss = stories, meta = {}, existing = []
   const fetchImpl = async (url, options) => {
     calls.push(url);
     assert.equal(options.redirect, 'error');
+    if (url === dayUrl) return new Response('', {status:503});
     if (url === briefUrl) return Response.json({ generated_at: new Date(now).toISOString(), window_hours:24,
       total_items:index.length, items:index.map(i => ({ primary_url:i.url, title:'bogus', summary:'invented', persona_review:'opinion' })), ...meta });
     if (fail && url.includes(fail)) throw Error('offline');
-    const host = new URL(url).hostname;
+    const host = new URL(url).hostname.replace(/^blog\.github\.com$/, 'github.blog');
     return new Response(feed(rss.filter(i => wrong ||
       new URL(i.url).hostname.replace(/^blog\.github\.com$/, 'github.blog') === host)));
   };
@@ -44,13 +46,14 @@ async function replay({ index = stories, rss = stories, meta = {}, existing = []
 test('radar can only discover an original; URLs, copy and timestamps come from the fixed feeds', async () => {
   const attack = {url:'https://openai.com.evil.invalid/index/fake'};
   const { items, stats, calls } = await replay({ index: [...stories, attack] });
-  assert.equal(stats.requests, 4);
+  assert.equal(stats.requests, 5);
+  assert.ok(calls.includes('https://blog.github.com/changelog/feed/'));
   assert.equal(items.length, 3);
   assert.deepEqual(items.map(item => item.url), stories.map(item => item.url));
   assert.doesNotMatch(JSON.stringify(items), /bogus|invented|opinion/);
   assert.equal(items[0].published_date, new Date(stories[0].date).toISOString());
   assert.ok(!calls.includes(attack.url));
-  assert.deepEqual((await replay({ index:[attack] })).calls, [briefUrl]);
+  assert.deepEqual((await replay({ index:[attack] })).calls, [briefUrl, dayUrl]);
   assert.equal((await replay({ index: [stories[1]], rss: [stories[0]], wrong:true })).items.length, 0);
 });
 
@@ -59,7 +62,7 @@ test('stale, future, malformed, oversized and timed-out discovery never block th
     {generated_at:'bad'}, {total_items:2}, {window_hours:48}, {items:null}]) {
     const result = await replay({meta});
     assert.equal(result.items.length, 0);
-    assert.equal(result.calls.length, 1);
+    assert.equal(result.calls.length, 2);
   }
   for (const value of ['bad json', 'x'.repeat(400001)]) {
     const result = await loadDailyRadar([], [], {now,fetchImpl: async () => new Response(value)});
@@ -118,7 +121,7 @@ test('a customer headline cannot supply an approval rule missing from the RSS ev
   assert.match(release, /仅有官方摘要/);
 });
 
-test('do not displace existing choices, fun or a full prompt; a GitHub changelog is not a repository', async () => {
+test('verified radar stories compete before the prompt fills; keep projects, fun and publisher limits', async () => {
   const original = { type:'news', title:'Google 发布 Lyria 4', url:'https://example.com/lyria', source:'Google news',
     description:'Google 推出生成式 AI 音乐模型 Lyria 4，支持局部重写已经录制的片段。', published_date:stories[0].date };
   const project = {type:'project',source:'GitHub Trending',title:'demo/demo-ai',url:'https://github.com/demo/demo-ai',
@@ -129,15 +132,83 @@ test('do not displace existing choices, fun or a full prompt; a GitHub changelog
   const before = pick([original]);
   const after = pick([original,...items]);
   assert.equal(before.selectedCounts.project,1);
-  assert.ok(before.selectedContentItems.every(x => after.selectedContentItems.includes(x)));
   assert.deepEqual(after.dailyFunContentItems,before.dailyFunContentItems);
   assert.equal(after.selectedCounts.project,1);
   assert.ok(after.selectedContentItems.some(s => s.includes(github)));
   const samePublisher = { ...original, title:'AI 模型更新', url:'https://github.blog/changelog/another' };
-  assert.ok(!pick([samePublisher,...items]).selectedContentItems.some(s => s.includes(github)));
-  assert.ok(!after.selectedContentItems.some(s => s.includes(google)));
+  assert.equal(pick([samePublisher,...items]).selectedContentItems.filter(s => /https:\/\/(?:github\.blog|blog\.github\.com)\//.test(s)).length,1);
+  assert.equal(after.selectedContentItems.filter(s => s.includes(google) || s.includes(original.url)).length,1);
   const plan = getDailyPromptPlan(after.selectedContentItems,after.dailyFunContentItems);
   assert.ok(plan.topCandidateItems.some(x => x.includes(github)));
-  const full = {DAILY_PROMPT_MAX_ITEMS:'2'};
-  assert.deepEqual(pick([original,...items],full).selectedContentItems,pick([original],full).selectedContentItems);
+  const weak = Array.from({length:10},(_,i)=>({...original,title:'AI case '+i,description:'A creative writing assistant for AI users: '+i,url:'https://notes'+i+'.example.org/story'}));
+  const full = {DAILY_PROMPT_MAX_ITEMS:'11'};
+  const merged = pick([...weak,...items],full);
+  assert.equal(merged.selectedCounts.project,1);
+  const top = getDailyPromptPlan(merged.selectedContentItems,merged.dailyFunContentItems).topCandidateItems;
+  assert.equal(top.length,10);
+  assert.ok(top.slice(0,4).some(s => s.includes(github)));
+  assert.ok(top.some(s => s.includes(google)));
+});
+
+test('full radar day can supply a dated Atom story outside the brief; no fake author, date or welfare', async () => {
+  const url = 'https://www.theverge.com/ai-artificial-intelligence/1234/gemini-mac';
+  const unsafe = 'https://www.theverge.com.attacker.example/ai/1234/attack';
+  const calls = [];
+  const load = (published, previous=[]) => loadDailyRadar([], previous, {now,fetchImpl:async target=>{
+    calls.push(target);
+    if (target===briefUrl) throw new Error('brief unavailable');
+    if (target===dayUrl) return Response.json({window_hours:24,total_items:2,generated_at:new Date(now),
+      items:[{url,title:'fake',recommend_reason_zh:'invented'}, {url:unsafe}]});
+    if (target===url) return new Response('unavailable',{status:503});
+    return new Response('<feed><entry><title>Gemini computer use is now free on Mac</title><link href="'+url+'" rel="alternate"/>'+
+      '<updated>'+new Date(now).toISOString()+'</updated>'+published+'<content><![CDATA[Google says Gemini can run tasks in a background window in its macOS app and show a preview in chat.]]></content></entry></feed>');
+  }});
+  const date='<published>'+new Date(now-3600000).toISOString()+'</published>';
+  const {items}=await load(date);
+  assert.equal(items.length,1);
+  assert.ok(!calls.includes(unsafe));
+  const result=buildDailyPromptSelection({news:items});
+  const top=getDailyPromptPlan(result.selectedContentItems).topCandidateItems.join('');
+  assert.match(top,/媒体报道，非官方声明/);
+  assert.doesNotMatch(top,/invented|fake|welfare/);
+  assert.equal((await load('')).items.length,0);
+  assert.equal((await load(date,[{url}])).items.length,0);
+  const page='## 今日焦点 TOP 10\n\n### 1. Gemini\n\n[功能]('+url+')\n\n## 相关问题\n\n[重复]('+url+')';
+  assert.equal(radarCoverage(page,items).inTop,1);
+  assert.equal(radarCoverage(page,items).inBody,1);
+  assert.equal(radarCoverage(page.slice(page.indexOf('## 相关问题')),items).inBody,0);
+});
+
+test('two indexes share a single publisher read; the original dated release outranks an unrelated repost title', async () => {
+  const url='https://help.openai.com/en/articles/6825453-chatgpt-release-notes';
+  let reads=0;
+  const load=date=>loadDailyRadar([],[],{now,fetchImpl:async request=>{
+    if (request===url) {
+      reads++;
+      return new Response('<h1>'+date+'</h1><h2>Email your dot on ChatGPT Plus</h2><p>We are rolling out email for dots on ChatGPT Plus. Once you have access, you can send it tasks from your inbox.</p><h2>Other release</h2>');
+    }
+    return Response.json({generated_at:new Date(now),window_hours:24,total_items:1,
+      items:[{primary_url:url,url,title:'invented quota reset'}]});
+  }});
+  const {items,stats}=await load('December 15, 2026');
+  assert.equal(stats.requests,3);
+  assert.equal(reads,1);
+  assert.equal(items.length,1);
+  assert.match(items[0].title,/Email your dot/);
+  assert.doesNotMatch(JSON.stringify(items),/invented|Other release/);
+  assert.equal((await load('December 10, 2026')).items.length,0);
+});
+
+test('a speculative quota question and a recycled old survey do not take slots from new verified releases', async () => {
+  const {items}=await replay();
+  const notes=[{...stories[0],title:'有没有人的 codex 重置了呀',url:'https://www.v2ex.com/t/1264711',description:'昨天用了 50% 今天又 100% 了，是不是出了 bug？'},
+    {...stories[0],title:'年轻人如何看待 AI 影视',url:'https://example.org/2026/05/04/ai',description:'受访者对 AI 在影视制作中的应用态度有不同变化。'}]
+    .map(item=>({...item,type:'news',published_date:item.date}));
+  const merged=buildDailyPromptSelection({news:[...items,...notes]});
+  assert.doesNotMatch(merged.selectedContentItems.join(''),/1264711|2026\/05\/04/);
+  assert.equal(merged.selectedContentItems.length,3);
+  const key=t=>getDailyPromptItemEventKey('Title: '+t);
+  assert.ok(key('OpenAI发布Skydive，能实时操作电脑'));
+  assert.equal(key('OpenAI发布Skydive，能实时操作电脑'),key('OpenAI 发布革命性的新产品 Skydive 跳伞'));
+  assert.notEqual(key('OpenAI 发布 Aurora 2'),key('OpenAI 发布 Aurora 3'));
 });

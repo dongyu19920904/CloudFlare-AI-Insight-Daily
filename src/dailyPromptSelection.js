@@ -121,6 +121,7 @@ export function getDailyPublisherKey(item) {
     const parts = parsed.pathname.toLowerCase().split('/').filter(Boolean);
     if (host === 'telegram.me') host = 't.me';
     if (host === 'twitter.com') host = 'x.com';
+    if (host === 'blog.github.com') host = 'github.blog';
     if (host === 't.me' && parts[0] === 's') parts.shift();
     if (host === 't.me' || host === 'x.com' || host === 'threads.net') {
       return parts[0] ? `${host}/${parts[0]}` : host;
@@ -217,6 +218,8 @@ export function isSameDailyPromptEventTitle(currentTitle, previousTitle) {
 
 function scoreDailyPromptCandidate(candidate) {
   let score = candidate?.editorialPriority || 0;
+  // Primary releases keep their existing lead. A well evidenced workflow can beat a generic repost.
+  score += candidate.radarScore || 0;
   const sourceType = candidate?.sourceType || "";
 
   if (sourceType === "project") score += 30;
@@ -321,7 +324,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
       candidate,
       funScore: scoreDailyFunCandidate(candidate),
     }))
-    .filter(({ candidate, funScore }) =>
+    .filter(({ candidate, funScore }) => !candidate.radarScore &&
       candidate.sourceType !== "paper" && !candidate.isOfficialMajorModelLaunch &&
       !candidate.isFirstPartyMajorModelLaunch && funScore >= 55
     )
@@ -340,7 +343,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
 function collectStandaloneFunStories(buckets) {
   return ["socialMedia", "news"].flatMap(type => buckets.get(type) || [])
     .filter(item => {
-      if (item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
+      if (item.radarScore || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
       return story.length >= 35 &&
@@ -485,6 +488,9 @@ function isWelfareCandidateText(text) {
 
 function isUnverifiedProviderQuotaChange(candidate) {
   const headline = `${candidate?.title || ""} ${candidate?.description || ""}`;
+  if (/(?:有没有人|有人也|你们的|大家的|是不是|求证)/.test(candidate.title) &&
+      /\b(?:codex|chatgpt|openai|claude|gemini|cursor)\b/i.test(headline) &&
+      /重置|额度恢复|限额恢复/.test(headline) && !isOfficialAccountOpportunityUrl(candidate.url)) return true;
   if (!/\b(?:codex|chatgpt|openai|claude|anthropic|gemini|cursor)\b/i.test(headline) ||
       !/(?:额度|配额|限额|价格|套餐|订阅|会员|quota|pricing|subscription)/i.test(headline) ||
       !/(?:减半|缩水|削减|涨价|降价|上调|下调|调整|减(?:少|低)|cut|halve|increase|decrease)/i.test(headline)) {
@@ -587,9 +593,10 @@ function buildDailyPromptCandidate(item) {
   const itemHasMedia = mediaPlaceholders.length > 0;
   const articleEvidence = item.details?.articleEvidence;
   const radarSummary = item.details?.sourceKind === 'radar-official' && !articleEvidence?.excerpt;
+  const radarMedia = item.details?.sourceKind === 'radar-media';
   const factualContentHtml = stableContentHtml.replace(/<img\b[^>]*>|<video\b[^>]*>[\s\S]*?<\/video>/gi, '');
   const plainTextContent = truncatePromptText(articleEvidence?.excerpt || stripHtml(factualContentHtml) || item.description,
-    articleEvidence?.excerpt ? 1600 : 500);
+    articleEvidence?.excerpt ? 1600 : item.details?.radarScore ? 900 : 500);
   let itemText = "";
 
   switch (sourceType) {
@@ -598,7 +605,9 @@ function buildDailyPromptCandidate(item) {
       const caseStudy = radarSummary && item.url.startsWith('https://openai.com/business/customer-stories/');
       const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
       itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
-      if (radarSummary) {
+      if (radarMedia) {
+        itemText += "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。";
+      } else if (radarSummary) {
         itemText += "\nEvidence Scope: 仅有官方摘要，非全文。只写摘要明示的动作与限制，不推断审批条件、适用范围或效果。";
       }
       break;
@@ -630,7 +639,7 @@ function buildDailyPromptCandidate(item) {
   if (articleEvidence?.excerpt) {
     itemText += `\nOriginal Article Title: ${articleEvidence.title}`;
     itemText += `\nEvidence Scope: ${articleEvidence.kind}; only the supplied title and excerpt support facts, not the entire linked page.`;
-    itemText += '\nDiscovery Metadata: Discovered via a discussion feed. Popularity and comment counts are not article facts; do not print or compare them.';
+    if (!item.details?.radarScore) itemText += '\nDiscovery Metadata: Discovered via a discussion feed. Popularity and comment counts are not article facts; do not print or compare them.';
   }
 
   if (mediaPlaceholders.length > 0) {
@@ -645,7 +654,9 @@ function buildDailyPromptCandidate(item) {
     item.url,
     plainTextContent,
   ].join(" ");
-  const isWelfare = isWelfareCandidateText(welfareText);
+  // A feature opening to free accounts isn't a coupon. Keep actual promotions out of TOP.
+  const featureAccess = item.details?.radarScore && /\b(?:now free|available for free|free users)\b/i.test(item.title);
+  const isWelfare = isWelfareCandidateText(featureAccess ? welfareText.replace(/\bfree\b/gi, '') : welfareText);
   if (isWelfare) {
     itemText += "\nPlacement Hint: This is a welfare/freebie item. Put at most one such item in 值得关注, not TOP.";
   }
@@ -670,6 +681,7 @@ function buildDailyPromptCandidate(item) {
     source: item.source,
     url: item.url,
     publisherKey: getDailyPublisherKey(item),
+    radarScore: item.details?.radarScore || 0,
     radarChangelog: item.details?.sourceKind === 'radar-official' &&
       /^https:\/\/(?:blog\.github\.com|github\.blog)\/changelog\//i.test(item.url),
     plainText: plainTextContent,
@@ -752,7 +764,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   );
   const preferredSourceOrder = ["project", "news", "socialMedia", "paper"];
   const buckets = new Map();
-  const supplements = [];
+  const mergingRadar = allUnifiedData?.news?.some(item => item?.details?.radarScore);
   const mediaCandidates = [];
   const telegramImageCandidates = [];
   let itemsWithMedia = 0;
@@ -762,7 +774,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   let rejectedTitleOnlyCount = 0;
   let rejectedModelRumorCount = 0;
   const referenceTime = Math.max(...Object.values(allUnifiedData || {}).flat()
-    .filter((item) => item?.type !== 'project' && item?.details?.sourceKind !== 'radar-official')
+    .filter((item) => item?.type !== 'project' && !item?.details?.radarScore)
     .map((item) => Date.parse(item?.published_date)).filter(Number.isFinite));
   const knownCreatorFingerprints = new Set(Object.values(allUnifiedData || {}).flat()
     .filter((item) => getDailyPublisherKey(item) === 'creators:qiaomu-guizang')
@@ -776,6 +788,11 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       const candidate = buildDailyPromptCandidate(item);
       if (!candidate || !isDailySourceUrl(candidate.url)) continue;
       if (excludedSourceUrls.has(normalizeReplayUrl(candidate.url))) continue;
+      // A fresh aggregator timestamp can mask a months-old article. Don't treat it as breaking news.
+      if (mergingRadar && candidate.sourceType === 'news' && Number.isFinite(referenceTime)) {
+        const date = new URL(candidate.url).pathname.match(/^\/(20\d\d)\/(\d\d)\/(\d\d)\//);
+        if (date && referenceTime - Date.parse(date.slice(1).join('-')) > 72 * 3600000) continue;
+      }
       if (candidate.sourceType === "project" && !candidate.isDailyTrendingProject) continue;
       if (candidate.sourceType !== "project" && normalizeGithubProjectUrl(candidate.url)) continue;
       if (!isAiRelevantDailyPromptCandidate(candidate)) {
@@ -806,8 +823,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (!buckets.has(candidate.sourceType)) {
         buckets.set(candidate.sourceType, []);
       }
-      if (item.details?.sourceKind === 'radar-official') supplements.push(candidate);
-      else buckets.get(candidate.sourceType).push(candidate);
+      buckets.get(candidate.sourceType).push(candidate);
 
       if (candidate.itemHasMedia) {
         itemsWithMedia += 1;
@@ -888,7 +904,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   const priorityLaunches = [...buckets.values()]
     .flat()
     .filter((candidate) => candidate.sourceType !== 'project' &&
-      (candidate.isOfficialMajorModelLaunch || candidate.isFirstPartyMajorModelLaunch || candidate.editorialPriority >= 45))
+      (candidate.isOfficialMajorModelLaunch || candidate.isFirstPartyMajorModelLaunch || candidate.editorialPriority >= 45 ||
+        (candidate.radarScore >= 60 && !candidate.isWelfare)))
     .sort((left, right) => right.score - left.score);
   let selectedPriorityLaunches = 0;
   for (const candidate of priorityLaunches) {
@@ -980,17 +997,10 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
     (candidate) => !selectedPublisherKeys.has(candidate.publisherKey) && !isDuplicateDailyPromptCandidate(candidate, selectedCandidates)
   );
 
-  // Keep the existing editorial and fun choices; use the same event and publisher caps for new leads.
-  for (const candidate of supplements) {
-    if (candidate.radarChangelog && (selectedPublisherKeys.has('github.blog') || selectedPublisherKeys.has('blog.github.com'))) continue;
-    if (reservedDailyFunCandidate?.publisherKey !== candidate.publisherKey &&
-        !isDuplicateDailyPromptCandidate(candidate, dailyFunCandidates)) tryAddCandidate(candidate);
-  }
   const candidateCounts = orderedSourceTypes.reduce((acc, sourceType) => {
     acc[sourceType] = (buckets.get(sourceType) || []).length;
     return acc;
   }, {});
-  if (supplements.length) candidateCounts.news += supplements.length;
   const selectedCounts = orderedSourceTypes.reduce((acc, sourceType) => {
     acc[sourceType] = selectedCandidates.filter((candidate) => candidate.sourceType === sourceType).length;
     return acc;
@@ -1068,7 +1078,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       rejectedTitleOnlyCount,
       rejectedModelRumorCount,
       publisherCandidatesDropped: totalCandidateCount - new Set(
-        [...buckets.values()].flat().concat(supplements).map((candidate) => candidate.publisherKey)
+        [...buckets.values()].flat().map((candidate) => candidate.publisherKey)
       ).size,
       selectedProjectLikeCount,
       officialMajorModelLaunchesSelected: orderedSelectedCandidates.filter(
