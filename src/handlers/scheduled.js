@@ -48,6 +48,7 @@ import {
 import { createOrUpdateGitHubFile, getGitHubFileContent, getGitHubFileSha } from '../github.js';
 import { buildDailyPromptSelection } from '../dailyPromptSelection.js';
 import { groundDailyNewsSources } from '../dailyNewsGrounding.js';
+import { loadDailyRadar } from '../dailyRadar.js';
 import { selectAlternateDailySources, shouldReselectDailySources } from '../dailyAlternateSelection.js';
 import {
     buildOpportunityPaths,
@@ -1438,9 +1439,19 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
 
     let selection = buildDailyPromptSelection(allUnifiedData, env);
     if (options.groundDailyNews) {
-        const grounded = await groundDailyNewsSources(allUnifiedData, selection.selectedContentItems);
+        // Overlap the optional pilot with grounding; never write it to the shared cache.
+        const [grounded, radar] = await Promise.all([
+            groundDailyNewsSources(allUnifiedData, selection.selectedContentItems),
+            dateStr === getISODate() ? loadDailyRadar(Object.values(allUnifiedData).flat(), replayItems) : null,
+        ]);
         allUnifiedData = grounded.data;
+        if (radar) {
+            debugInfo.dailyRadar = radar.stats;
+            allUnifiedData = { ...allUnifiedData, news: [...(allUnifiedData.news || []), ...radar.items] };
+        }
         selection = buildDailyPromptSelection(allUnifiedData, env);
+        if (radar) debugInfo.dailyRadar.selected = radar.items.filter(item =>
+            selection.selectedContentItems.some(text => text.includes('Url: ' + item.url))).length;
         debugInfo.dailyArticleGrounding = {
             grounded: grounded.grounded, replaced: grounded.replaced,
             requests: grounded.requests, rows: grounded.rows,

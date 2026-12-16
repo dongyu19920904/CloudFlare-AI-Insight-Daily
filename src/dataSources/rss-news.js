@@ -128,7 +128,7 @@ function itemMatchesAiTopic(item, env) {
     return keywords.some((keyword) => containsKeyword(text, keyword));
 }
 
-function extractFeedItems(xml) {
+export function extractFeedItems(xml, { requireDate = false, limit = Infinity } = {}) {
     const items = [];
     const itemPattern = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
     let match;
@@ -137,10 +137,11 @@ function extractFeedItems(xml) {
         const title = extractTag(block, ['title']);
         const link = extractTag(block, ['link', 'guid']);
         const description = extractTag(block, ['content:encoded', 'description']);
-        const publishedAt = extractTag(block, ['pubDate', 'dc:date']) || new Date().toISOString();
+        const publishedAt = extractTag(block, ['pubDate', 'dc:date']) || (requireDate ? '' : new Date().toISOString());
         const authors = extractAllTags(block, ['dc:creator', 'author']);
         if (!title || !link) continue;
         items.push({ title, link, description, publishedAt, authors });
+        if (items.length >= limit) break;
     }
     return items;
 }

@@ -165,7 +165,7 @@ function getReplayTitleTokens(title) {
   return tokens;
 }
 
-function isSimilarReplayTitle(currentTitle, previousTitle) {
+export function isSimilarReplayTitle(currentTitle, previousTitle) {
   const normalizedCurrent = normalizeReplayTitle(currentTitle);
   const normalizedPrevious = normalizeReplayTitle(previousTitle);
 
@@ -531,6 +531,8 @@ function getDailyPromptEntityCountKey(candidate) {
 }
 
 function isProjectLikeDailyPromptCandidate(candidate) {
+  // A GitHub product release is not a github.com/owner/repo project.
+  if (candidate?.radarChangelog) return false;
   const text = [
     candidate?.sourceType || "",
     candidate?.title || "",
@@ -660,6 +662,8 @@ function buildDailyPromptCandidate(item) {
     source: item.source,
     url: item.url,
     publisherKey: getDailyPublisherKey(item),
+    radarChangelog: item.details?.sourceKind === 'radar-official' &&
+      /^https:\/\/(?:blog\.github\.com|github\.blog)\/changelog\//i.test(item.url),
     plainText: plainTextContent,
     placeholders: mediaPlaceholders,
     isWelfare,
@@ -740,6 +744,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   );
   const preferredSourceOrder = ["project", "news", "socialMedia", "paper"];
   const buckets = new Map();
+  const supplements = [];
   const mediaCandidates = [];
   const telegramImageCandidates = [];
   let itemsWithMedia = 0;
@@ -749,7 +754,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   let rejectedTitleOnlyCount = 0;
   let rejectedModelRumorCount = 0;
   const referenceTime = Math.max(...Object.values(allUnifiedData || {}).flat()
-    .filter((item) => item?.type !== 'project').map((item) => Date.parse(item?.published_date)).filter(Number.isFinite));
+    .filter((item) => item?.type !== 'project' && item?.details?.sourceKind !== 'radar-official')
+    .map((item) => Date.parse(item?.published_date)).filter(Number.isFinite));
   const knownCreatorFingerprints = new Set(Object.values(allUnifiedData || {}).flat()
     .filter((item) => getDailyPublisherKey(item) === 'creators:qiaomu-guizang')
     .map(dailySocialContentFingerprint).filter(Boolean));
@@ -792,7 +798,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (!buckets.has(candidate.sourceType)) {
         buckets.set(candidate.sourceType, []);
       }
-      buckets.get(candidate.sourceType).push(candidate);
+      if (item.details?.sourceKind === 'radar-official') supplements.push(candidate);
+      else buckets.get(candidate.sourceType).push(candidate);
 
       if (candidate.itemHasMedia) {
         itemsWithMedia += 1;
@@ -965,10 +972,17 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
     (candidate) => !selectedPublisherKeys.has(candidate.publisherKey) && !isDuplicateDailyPromptCandidate(candidate, selectedCandidates)
   );
 
+  // Keep the existing editorial and fun choices; use the same event and publisher caps for new leads.
+  for (const candidate of supplements) {
+    if (candidate.radarChangelog && (selectedPublisherKeys.has('github.blog') || selectedPublisherKeys.has('blog.github.com'))) continue;
+    if (reservedDailyFunCandidate?.publisherKey !== candidate.publisherKey &&
+        !isDuplicateDailyPromptCandidate(candidate, dailyFunCandidates)) tryAddCandidate(candidate);
+  }
   const candidateCounts = orderedSourceTypes.reduce((acc, sourceType) => {
     acc[sourceType] = (buckets.get(sourceType) || []).length;
     return acc;
   }, {});
+  if (supplements.length) candidateCounts.news += supplements.length;
   const selectedCounts = orderedSourceTypes.reduce((acc, sourceType) => {
     acc[sourceType] = selectedCandidates.filter((candidate) => candidate.sourceType === sourceType).length;
     return acc;
@@ -1046,7 +1060,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       rejectedTitleOnlyCount,
       rejectedModelRumorCount,
       publisherCandidatesDropped: totalCandidateCount - new Set(
-        [...buckets.values()].flat().map((candidate) => candidate.publisherKey)
+        [...buckets.values()].flat().concat(supplements).map((candidate) => candidate.publisherKey)
       ).size,
       selectedProjectLikeCount,
       officialMajorModelLaunchesSelected: orderedSelectedCandidates.filter(
