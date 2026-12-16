@@ -934,14 +934,22 @@ function sceneFallback(scene, originalFaq) {
 // The cited source, not the generated question, establishes the product and plan.
 function faqEvidence(title, text) {
   const summary = text.split(/^(?:Content(?: Summary)?|Description):[ \t]*/im).slice(1).join(' ')
+    .split(/^(?:Secondary observation|Media References|Placement Hint|Discovery Metadata|Evidence Scope):?/im, 1)[0]
     .replace(/^(?:Url|Link|Source|Author|Owner|Published):.*$/gmi, '').replace(/https?:\/\/\S+/g, '');
   const focus = value => value.split(/[；;。！!?\n]\s*(?:另一家|另一个|另据|此外|同期|与此同时|其他公司)/, 1)[0];
-  const visible = positiveUseText(focus(title) + '\n' + focus(summary));
   const named = topic => topic.name === 'Claude' ? /claude/i : topic.pattern;
   const headline = TOPICS.filter(topic => named(topic).test(focus(title)));
-  const primary = headline.length ? headline : TOPICS.filter(topic => named(topic).test(visible));
-  const only = visible.match(/(?:仅(?:限|面向|对|向|支持|供|开放给)?|只(?:限|向|对|供|支持|面向)|(?<!不)需要|必须(?:是|订阅)?|requires?|exclusive to)\s*(?:(?:ChatGPT|Claude|Gemini|Google AI|Grok)\s*)?\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)\b|\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)[ -]only\b/i);
-  return { visible, primary: !headline.length && primary.length > 1 ? [] : primary, tier: only?.[1] || only?.[2] || '' };
+  const parts = focus(summary).split(/(?<=[。！？；;!?]|\.\s)/u);
+  // A roundup can change product mid-paragraph. Stop before borrowing another plan.
+  const firstNamed = parts.find(part => TOPICS.some(topic => named(topic).test(part))) || '';
+  const primary = headline.length ? headline : TOPICS.filter(topic => named(topic).test(firstNamed));
+  const other = parts.findIndex(part => TOPICS.some(topic => !primary.includes(topic) && named(topic).test(part)));
+  const scoped = other < 0 ? parts : parts.slice(0, other);
+  const visible = positiveUseText(focus(title) + '\n' + scoped.join(' '));
+  const ambiguous = (!headline.length && primary.length !== 1) ||
+    /(?:不需要|无需|不必|not require[sd]?|doesn['’]t require|without)\s*(?:购买|开通|订阅|an?\s+)?\s*(?:ChatGPT\s+)?(?:Pro|Plus|Ultra|Max)\b/i.test(visible);
+  const only = visible.match(/(?:仅(?:限|面向|对|向|支持|供|开放给)?|只(?:限|向|对|供|支持|面向)|(?<!不)需要|必须(?:是|订阅)?|requires?|exclusive to|only (?:for|available to))\s*(?:(?:ChatGPT|Claude|Gemini|Google AI|Grok)\s*)?\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)\b|\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)(?:\s+(?:subscribers?|users?|members?|plans?))?[ -]only\b/i);
+  return { visible, primary: ambiguous ? [] : primary, tier: only?.[1] || only?.[2] || '' };
 }
 
 function matchesDelivery(scene, name) {

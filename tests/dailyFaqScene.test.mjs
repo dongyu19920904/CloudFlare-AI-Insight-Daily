@@ -521,7 +521,8 @@ test('unknown feature: article, catalog and final FAQ agree without naming the f
     const result = await replayFeature({title, question:''});
     assert.match(result.links[0].url, /feature-0$/);
   }
-  for (const summary of ['ChatGPT 仅限 Pro 用户使用。', '仅对 ChatGPT Pro 开放。', 'ChatGPT Pro-only feature.']) {
+  for (const summary of ['ChatGPT 仅限 Pro 用户使用。', '仅对 ChatGPT Pro 开放。', 'ChatGPT Pro-only feature.',
+    'ChatGPT: Pro subscribers only.', '新功能公布了。ChatGPT 仅限 Pro。']) {
     const result = await replayFeature({summary});
     assert.match(result.links[0].url, /feature-1$/);
     assert.doesNotMatch(result.markdown, /Plus|保证开通/);
@@ -534,6 +535,11 @@ test('a model guess, company name or different product cannot establish eligibil
     {title:'Anthropic 公司公告',summary:'人员调整。'}, {summary:'支持 ChatGPT 和 Gemini。'}, {missing:true}]) {
     assert.equal((await replayFeature(opts)).links.length, 0, JSON.stringify(opts));
   }
+  for (const summary of ['ChatGPT does not require Pro.', 'ChatGPT 无需购买 Pro。']) {
+    assert.equal((await replayFeature({summary})).links.length,0);
+  }
+  const roundup = await replayFeature({summary:'ChatGPT 能整理草稿。Claude 仅限 Pro 用户。'});
+  assert.match(roundup.links[0].url, /feature-0$/);
   const native = await replayFeature({summary:'ChatGPT 不需要购买 API，也不需要 Team 账号。'});
   assert.match(native.links[0].url, /feature-0$/);
   const relay = await replayFeature({summary:'通过 ChatGPT API 接入。'});
