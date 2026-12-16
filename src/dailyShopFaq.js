@@ -959,11 +959,14 @@ function faqEvidence(title, text) {
   const parts = focus(summary).split(/(?<=[。！？；;!?]|\.\s)/u);
   // A roundup can change product mid-paragraph. Stop before borrowing another plan.
   const firstNamed = parts.find(part => TOPICS.some(topic => named(topic).test(part))) || '';
+  // A tool used to run another model's benchmark is not the subject of the release.
+  const testHarness = !headline.length && /评测|基准|得(?:到|分)?\s*\d+(?:\.\d+)?\s*分|\bbenchmark\b/i.test(summary) &&
+    /(?:使用|采用|基于|通过)[^。，；\n]{1,45}(?:框架|测试环境|评测工具)|(?:tested|evaluated|benchmarked) (?:with|using|via)\b/i.test(firstNamed);
   const primary = headline.length ? headline : TOPICS.filter(topic => named(topic).test(firstNamed));
   const other = parts.findIndex(part => TOPICS.some(topic => !primary.includes(topic) && named(topic).test(part)));
   const scoped = other < 0 ? parts : parts.slice(0, other);
   const visible = positiveUseText(focus(title) + '\n' + scoped.join(' '));
-  const ambiguous = (!headline.length && primary.length !== 1) ||
+  const ambiguous = testHarness || (!headline.length && primary.length !== 1) ||
     /(?:不需要|无需|不必|not require[sd]?|doesn['’]t require|without)\s*(?:购买|开通|订阅|an?\s+)?\s*(?:ChatGPT\s+)?(?:Pro|Plus|Ultra|Max)\b/i.test(visible);
   const only = visible.match(/(?:仅(?:限|面向|对|向|支持|供|开放给)?|只(?:限|向|对|供|支持|面向)|(?<!不)需要|必须(?:是|订阅)?|requires?|exclusive to|only (?:for|available to))\s*(?:(?:ChatGPT|Claude|Gemini|Google AI|Grok)\s*)?\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)\b|\b(Plus|Pro|Ultra|Max|Go|Team|Business|Enterprise)(?:\s+(?:subscribers?|users?|members?|plans?))?[ -]only\b/i);
   return { visible, primary: ambiguous ? [] : primary, tier: only?.[1] || only?.[2] || '' };

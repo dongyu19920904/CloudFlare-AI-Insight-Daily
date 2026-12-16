@@ -569,6 +569,19 @@ test('use the official rollout plan, not a later Business example or another fea
   assert.equal((await replayFeature({title:'Freefall 对比',summary:'Skydive 集成于 ChatGPT，操作屏幕。'})).links.length,0);
 });
 
+test('a benchmark harness is not the product to recommend when the first choice rotates out', async () => {
+  const input = { title:'DeepSeek 更新模型', question:'',
+    summary:'新版在 Terminal Bench 得到 61.1 分。编程智能体使用 Claude Code 框架。' };
+  const only = await replayFeature(input);
+  assert.equal(only.links.length, 0);
+  const next = await replayFeature({...input, extra:['Gemini 新增绘图工具']});
+  assert.match(next.links[0].url, /feature-4$/);
+  assert.equal(next.scene.scene.sourceUrl, 'https://example.org/news/1');
+  assert.equal((await replayFeature({...input, extra:['Gemini 新增绘图工具'], recent:[4]})).links.length, 0);
+  const direct = await replayFeature({...input, title:'Claude Code 推出编程工具'});
+  assert.match(direct.links[0].url, /feature-3$/);
+});
+
 test('a model guess, company name or different product cannot establish eligibility', async () => {
   for (const opts of [{summary:'OpenAI 更新了工具。'}, {summary:'仅限 ChatGPT Enterprise。'},
     {title:'Anthropic 公司公告',summary:'人员调整。'}, {summary:'支持 ChatGPT 和 Gemini。'}, {missing:true}]) {
