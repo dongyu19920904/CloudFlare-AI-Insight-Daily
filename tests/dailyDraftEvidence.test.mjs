@@ -51,7 +51,7 @@ test('only the cited repository README can correct the target of a plugin exampl
 });
 
 test('TOP does not repeat a separate linked social item by the same author about the same launch', () => {
-  const p = plan([news(media, '工具发布', '新功能')]);
+  const p = { ...plan([]), socialSectionItems: [news(media, '工具发布', '新功能')] };
   const main = top + '### 3. Skydive 发布\n\n[操作电脑](' + media + ')。';
   const aside = 'hidecloud 在即刻补充说，发布不到 12 小时已出现大量套壳的“开源版 Skydive”。';
   const post = '\n\n## **◉ 社媒精选**\n\n### Skydive\n\nhidecloud 在[即刻](https://m.okjike.com/originalPosts/123)指出，Skydive 发布不到 12 小时已有多款套壳。';

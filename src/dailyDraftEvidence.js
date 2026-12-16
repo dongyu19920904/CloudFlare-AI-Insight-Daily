@@ -30,10 +30,11 @@ function releaseExcerpt(item, news) {
     url + ')。项目支持 **' + names[0] + '**、' + names.slice(1).join('、') + ' 等 **' + quantity + '** ' + unit + '。' + quote };
 }
 
-export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacementItems, allocation }, news = []) {
+export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacementItems, socialSectionItems = [], allocation }, news = []) {
   const pool = [...topCandidateItems, ...dedupeReplacementItems];
   const reserved = allocation.reserved.news;
-  const sources = new Map([...pool, ...reserved].map(item => [key(sourceUrl(item)), item]));
+  // A draft may cite a social candidate in TOP. Check that citation without promoting it into the TOP pool.
+  const sources = new Map([...socialSectionItems, ...pool, ...reserved].map(item => [key(sourceUrl(item)), item]));
   const used = new Set(extractDailyMarkdownLinks(markdown).map(link => key(link.url)));
   const sections = markdown.split(/(?=^##[ \t])/m);
   const dedicated = sections.filter(s => /^##[^\n]*(?:产品与功能更新|行业变化与个人影响|行业展望与社会影响)/.test(s));
