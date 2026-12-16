@@ -14,19 +14,20 @@ function releaseExcerpt(item, news) {
   const intro = body.match(/(?:^|[。！？]\s*)([\p{L}\d.+-]{2,28})\s*是(?:一个|一款|一套)([\p{L}\d +.-]{4,32})[，。]/u);
   if (!intro || !title?.includes(intro[1]) || !/我们|我开发/.test(body)) return;
   const [, name, kind] = intro;
-  const capability = title.match(/(?:[，：,]|^)(?:底层|现已|新增|直接)*(支持([\p{L}\d 、+./-]{3,45})等\s*(\d+\s*[种款个项套类])\s*[\p{L}]+)[。！]?$/u);
+  const capability = title.match(/(?:[，：,]|^)(?:底层|现已|新增|直接)*支持([\p{L}\d 、+./-]{3,45})等\s*(\d+\s*[种款个项套类])\s*([\p{L}]+)[。！]?$/u);
   if (!capability || !/\b(?:AI|Agents?|LLM|GPT|API)\b/i.test(title + ' ' + body)) return;
   // The prompt summary can end before the list. Require confirmation in the same source.
   const original = news.find(row => key(row.url) === key(url))?.description || body;
-  const names = capability[2].split('、').map(s => s.trim()).filter(Boolean);
-  const count = capability[3].replace(/\s/g, '');
+  const [, list, quantity, unit] = capability;
+  const names = list.split('、').map(s => s.trim()).filter(Boolean);
+  const count = (quantity + unit).replace(/\s/g, '');
   if (names.length < 2 || !String(original).split(/[。！？\n]/).some(sentence =>
     !/暂不|不支持|未支持|计划|将支持|预计/.test(sentence) &&
     sentence.replace(/\s/g, '').includes('支持' + count) && names.every(s => sentence.includes(s)))) return;
   const reason = body.match(/我们发现([\p{L}\d +.-]{10,45})[，。]/u)?.[1];
   const quote = reason ? ' 团队写道：“我们发现' + reason + '”。' : '';
-  return { url, name, text: name + '：' + kind + '\n\n**' + name + '** 的开发者在发布帖中表示，项目[' +
-    capability[1] + '](' + url + ')。' + quote };
+  return { url, name, text: name + '：' + kind + '\n\n**' + name + '** 的开发者[列出了已支持的工具](' +
+    url + ')。项目支持 **' + names[0] + '**、' + names.slice(1).join('、') + ' 等 **' + quantity + '** ' + unit + '。' + quote };
 }
 
 export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacementItems, allocation }, news = []) {

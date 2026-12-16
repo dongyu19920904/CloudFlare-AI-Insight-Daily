@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { enrichDailySourceMedia } from '../src/dailySourceMedia.js';
 import { sanitizeDuplicateDailySections, removeEmptyDailyTopicSections } from '../src/dailySectionSanitizer.js';
 import { reviewDailyDraft } from '../src/dailyDraftEvidence.js';
+import { analyzeDailyPresentationQuality } from '../src/dailyWritingQuality.js';
 
 const news = (url, title, text) => 'News Title: ' + title + '\nUrl: ' + url + '\nContent Summary: ' + text;
 const top = '## **今日焦点 TOP 10**\n\n';
@@ -65,7 +66,11 @@ test('recover one reserved story with a distinct, attributed unused TOP original
   assert.equal(result.match(/meesho-code-review-codex/g).length,1);
   assert.ok(result.endsWith(section));
   assert.match(result,/### 9\. 咕咕/);
-  assert.match(result,/支持 Claude Code、Codex、OpenCode 等 14 种 Agent/);
+  assert.match(result.replaceAll('**',''),/支持 Claude Code、Codex、OpenCode 等 14 种 Agent/);
+  const quality = analyzeDailyPresentationQuality(top + result.slice(result.indexOf('### 9.'), result.indexOf('### 10.')));
+  assert.equal(quality.topItemCount,1);
+  assert.equal(quality.underHighlightedItemCount,0);
+  assert.equal(quality.awkwardFactLinkCount,0);
   assert.match(result,/https:\/\/linux.do\/t\/topic\/3367494/);
   assert.doesNotMatch(result,/企业级|生产可用|Grokbot/);
   assert.ok(result.includes(line(8)) && result.includes(line(10)));
@@ -89,5 +94,6 @@ test('a truncated post requires same-source confirmation of named tools and coun
   assert.equal(reviewDailyDraft(duplicate, selection), duplicate);
   for (const other of ['不支持', '计划支持', '预计支持']) assert.equal(replay(support.replace('支持', other)), duplicate);
   assert.equal(replay(support.replace('14','4')), duplicate);
+  assert.equal(replay(support.replace('Agent','软件')), duplicate);
   assert.equal(replay(support.replace('Codex','Cursor')), duplicate);
 });
