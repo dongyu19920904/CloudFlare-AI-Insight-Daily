@@ -12,6 +12,17 @@ const excerpt = news(media, '可灵 Preview', '480p低价样片利于低成本�
 const story = '### 5. 视频模型升级\n\n据 AIBase 整理的[功能说明](' + media + ')，可先看样片。官方同时提示，多步推理稳定性仍在观察中。';
 const plan = (items, reserved = []) => ({ topCandidateItems:items, dedupeReplacementItems:[], allocation:{reserved:{news:reserved}} });
 
+test('break long independent explanations after, never inside, the citation', () => {
+  const link = '[某模型已向个人订阅用户分批开放](https://x.test/update?lang=cn)';
+  const item = top + '### 2. 更新\n\n**新入口。** 团队在官方更新日志中宣布，' + link +
+    '，用户可在现有的控制台中查看具体开放进度并根据需要手动配置个人**工作流**。';
+  const source = news('https://x.test/update?lang=cn', '最新消息', '发布日志');
+  assert.equal(scopeDailyClaims(item, [source]), item.replace('，用户可', '。用户可'));
+  for (const other of [item.replace('团队在官方更新日志中宣布，', '如果'), item.replace('，用户可', '，才可以')]) {
+    assert.equal(scopeDailyClaims(other, [source]), other);
+  }
+});
+
 test('single-source limits are not multipliers; preserve the destination, media and the FAQ', () => {
   const claim = '**长视频直出上限翻倍。**';
   const item = '### 8. 视频更新\n\n' + claim + ' [更新](' + media + ')';

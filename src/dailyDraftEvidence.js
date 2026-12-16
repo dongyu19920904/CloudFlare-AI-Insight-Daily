@@ -1,5 +1,6 @@
-import { extractDailyMarkdownLinks, extractNumberedDailyItems } from './dailyMarkdownItems.js';
+import { dailyInlineLinkRanges, extractDailyMarkdownLinks, extractNumberedDailyItems } from './dailyMarkdownItems.js';
 import { dailyMediaSourceKey as key } from './dailySourceMedia.js';
+import { analyzeDailyReadability } from './dailyWritingQuality.js';
 
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
@@ -36,6 +37,26 @@ function scopeNews(text, source) {
   return text;
 }
 
+// Only split at a complete linked statement followed by an independent clause.
+function separateClaim(text) {
+  const links = dailyInlineLinkRanges(text);
+  if (links.length !== 1 || links[0].image) return text;
+  const { start, end, title } = links[0];
+  const tail = text.slice(end);
+  if (!/^，(?:用户可|此前|底层|到\s*\d{4}\s*年|还能|从给定选项)/.test(tail)) return text;
+  const lead = text.slice(0, start).split(/[。！？\n]/).pop();
+  if (/(?:如果|只有|只要|即使|虽然|因为|当|除非|根据|按照|通过|参考|详见|据)\s*$/.test(lead) ||
+      /^(?:如果|只有|只要|即使|虽然|因为|当|除非|从|据)/.test(title)) return text;
+  const sentence = lead + title + tail.split(/[。！？\n]/)[0];
+  if (!analyzeDailyReadability(sentence).overlongSentenceCount) return text;
+  let explanation = tail.slice(1);
+  if (explanation.startsWith('从给定选项') && title.includes('模型')) explanation = '模型' + explanation;
+  if ((text.match(/\*\*[^*\n]+\*\*/g) || []).length === 2) {
+    explanation = explanation.replace(/(可(?:承担|处理|执行))(\p{Script=Han}{2,5}[和与]\p{Script=Han}{2,5})(?=等)/u, '$1**$2**');
+  }
+  return text.slice(0, end) + '。' + explanation;
+}
+
 // After the last model call, before either preview or publication. Keep media,
 // link destinations, multi-source stories and unrelated sections intact.
 export function scopeDailyClaims(markdown, items) {
@@ -60,6 +81,7 @@ export function scopeDailyClaims(markdown, items) {
         fixed = text.replace(/官方支持语言列了(?=[^。]{1,32}种。)/, '歌词翻译支持的语言有')
           .replace(/哼的那段旋律完好保留了，歌词翻译的语言列表里，/, '翻到最后，');
       }
+      fixed = separateClaim(fixed);
       if (fixed === text || !fixed.includes('](' + links[0].url + ')')) return block;
       let media = block.slice(text.length);
       const headline = s => s.match(/^###\s+\d+\.\s+([^\r\n]+)/)?.[1];
