@@ -4,6 +4,70 @@ import { dailyMediaSourceKey as key } from './dailySourceMedia.js';
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 
+// A single citation can support an absolute limit without supporting a comparison,
+// or a vendor's first release without establishing a worldwide first.
+function scopeNews(text, source) {
+  const evidence = summary(source);
+  if (!evidence) return text;
+  if (/\bopen[- ]weight\b/i.test(evidence) && !/open[- ]source|开源/i.test(evidence)) {
+    text = text.replace(/^(\*\*(?:国产)?)开源模型/gm, '$1开放权重模型');
+  }
+  const limit = evidence.match(/单次最长\s*(\d+(?:\.\d+)?)\s*(秒|分钟|小时)直出/);
+  if (limit && !/翻倍|两倍|2\s*倍|从\s*\d/.test(evidence)) {
+    const lead = /低价样片|样片低成本/.test(evidence) && /正片/.test(evidence) && text.includes(limit[1])
+      ? '先看样片，再做正片' : '单次最长直出 ' + limit[1] + ' ' + limit[2];
+    text = text.replace(/^\*\*[^*\n。]{0,12}直出上限翻倍。\*\*/m, '**' + lead + '。**');
+  }
+  const vendor = evidence.match(/\bthe first [\w -]{1,36} model from ([\w-]+)/i)?.[1];
+  if (vendor && !/world['’]s first|first ever/i.test(evidence)) {
+    text = text.replace(/([\w.-]+)(\s*发布)首个/g, (s, name, verb) => name === vendor ? name + verb + '自家首个' : s);
+  }
+  // Do not present a historical share on a single platform as a current global share.
+  const sample = evidence.match(/of all requests on (\w+) from [\w -]+ to [\w -]+ \d{4}\b/i);
+  if (sample) {
+    text = text.replace(/。官方引用\s*(\w+)\s*数据，称[^。[\]\n]{1,40}已占全部请求的[^。[\]\n]{1,20}。/g,
+      (s, name) => name === sample[1] ? '。' : s);
+  }
+  const title = source.match(/^News Title: ([\p{L}\d ，、.-]{8,50})$/mu)?.[1];
+  if (title && /用于 AI 训练/.test(evidence) && !/规避|绕过/.test(evidence)) {
+    text = text.replace(/([\w.-]+ 曾计划)[^。\n[\]]{1,20}以(?:规避|绕过)版权[^。\n[\]]{0,6}训练/g,
+      (s, prefix) => title.startsWith(prefix) && /训练/.test(title) ? title : s);
+  }
+  return text;
+}
+
+// After the last model call, before either preview or publication. Keep media,
+// link destinations, multi-source stories and unrelated sections intact.
+export function scopeDailyClaims(markdown, items) {
+  const sources = new Map(items.filter(item => typeof item === 'string').map(item => [sourceUrl(item), item]));
+  const sections = markdown.split(/(?=^##[ \t])/m);
+  const dates = new Set();
+  const result = sections.map(section => {
+    const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
+    if (!fun && !/^##[^\n]*今日焦点/.test(section)) return section;
+    return section.split(/(?=^###[ \t])/m).map(block => {
+      if (!block.startsWith('###')) return block;
+      const links = extractDailyMarkdownLinks(block);
+      if (links.length !== 1) return block;
+      const source = sources.get(links[0].url);
+      if (!source) return block;
+      const date = source.match(/^Published: (\d{4}-\d\d-\d\d)/m)?.[1];
+      if (date && !fun) dates.add(date);
+      const text = block.split(/\r?\n(?=!\[|<video|<img|---)/, 1)[0];
+      let fixed = text;
+      if (!fun) fixed = scopeNews(text, source);
+      else if (/歌词翻译[^。]*。官方列出的语言/.test(source) && /歌词翻译/.test(text)) {
+        fixed = text.replace(/官方支持语言列了(?=[^。]{1,32}种。)/, '歌词翻译支持的语言有')
+          .replace(/哼的那段旋律完好保留了，歌词翻译的语言列表里，/, '翻到最后，');
+      }
+      if (fixed === text || !fixed.includes('](' + links[0].url + ')')) return block;
+      return fixed + block.slice(text.length);
+    }).join('');
+  });
+  return result.map(section => dates.size > 1 && /^##[^\n]*今日摘要/.test(section)
+    ? section.replace(/，同日[ \t]+(?=[A-Za-z])/, '，') : section).join('');
+}
+
 function reviewSocialClaim(block, sources) {
   const links = extractDailyMarkdownLinks(block);
   if (links.length !== 1) return block;

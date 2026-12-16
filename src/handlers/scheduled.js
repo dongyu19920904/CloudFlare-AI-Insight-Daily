@@ -130,7 +130,7 @@ import {
 import { ensureDailyMediaCoverage, repairDailyMediaReferences } from '../dailyMediaCoverage.js';
 import { archiveDailyTelegramImages, extractTelegramDailyImageCandidate } from '../dailyTelegramImageArchive.js';
 import { enrichDailySourceMedia } from '../dailySourceMedia.js';
-import { reviewDailyDraft } from '../dailyDraftEvidence.js';
+import { reviewDailyDraft, scopeDailyClaims } from '../dailyDraftEvidence.js';
 import { extractNumberedDailyItems } from '../dailyMarkdownItems.js';
 import {
     buildDailyGenerationPromptInput,
@@ -3030,6 +3030,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         selectedItems: selectedContentItems.length,
         funCandidates: Array.isArray(dailyFunContentItems) ? dailyFunContentItems.length : 0,
     });
+    let evidenceItems = [selectedContentItems, dailyFunContentItems, standaloneFunStories];
     let { outputOfCall3, dailySummaryMarkdownContent, validation: generatedValidation } = await generateDailyMarkdown(
         env,
         dateStr,
@@ -3123,6 +3124,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
                     enforceTopGithubProjectAllowlist: true,
                 });
                 outputOfCall3 = retry.outputOfCall3;
+                evidenceItems = [alternate.selectedContentItems, alternate.dailyFunContentItems, alternate.standaloneFunStories];
                 dailySummaryMarkdownContent = retry.dailySummaryMarkdownContent;
                 validation = retryValidation;
                 if (retryValidation.ok) {
@@ -3177,6 +3179,12 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         dailySummaryMarkdownContent = withNote;
     } catch {
         debugInfo.dailyOpenAiNoteInserted = false;
+    }
+    const scoped = scopeDailyClaims(dailySummaryMarkdownContent, evidenceItems.flat());
+    if (scoped !== dailySummaryMarkdownContent && checkFinal(scoped).ok) {
+        const summary = scoped.match(/^##[^\n]*今日摘要[^\n]*\s+```\s*([\s\S]*?)\s*```/m)?.[1];
+        if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
+        dailySummaryMarkdownContent = scoped;
     }
     if (dryRun) {
         await reportScheduledProgress(options, 'daily', 'dry-run-complete', 100);

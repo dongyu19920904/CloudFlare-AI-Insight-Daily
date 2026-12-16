@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import * as pages from '../src/dailyPagesNotification.js';
+import { scopeDailyClaims } from '../src/dailyDraftEvidence.js';
 import { convertPlaceholdersToMarkdownImages } from '../src/helpers.js';
 import { resolveScheduledModeFromEvent } from '../src/scheduleRouting.js';
 
@@ -58,13 +59,14 @@ const date = '2026-11-28';
 const groupedCron = '0,12,20,50 1 * * *';
 const cron = minute => ({ cron: groupedCron, scheduledTime: Date.parse(`${date}T01:${minute}:12Z`) });
 
-function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fixture daily', expected = draft } = {}) {
+function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fixture daily', expected = draft,
+  evidenceItems = [], valid = true } = {}) {
   const schedule = readFileSync(new URL('../src/handlers/scheduled.js', import.meta.url), 'utf8');
   // Exercise the actual router, backup and publish tail without a model, network or Git write.
   const backup = schedule.slice(schedule.indexOf('async function handleScheduledDailyBackup('),
     schedule.indexOf('async function handleScheduledOpportunityBackup('));
   const router = schedule.slice(schedule.indexOf('export async function handleScheduled(')).replace(/^export /, '');
-  const dailyStart = schedule.search(/    if \(dryRun\) \{\s+await reportScheduledProgress\(options, 'daily', 'dry-run-complete'/);
+  const dailyStart = schedule.indexOf('    const scoped = scopeDailyClaims(');
   assert.ok(dailyStart > 0);
   const dailyTail = schedule.slice(dailyStart, schedule.indexOf('export async function handleScheduledOpportunity('));
   const actions = [];
@@ -73,6 +75,7 @@ function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fix
       const dateStr = specifiedDate || getISODate();
       const dryRun = Boolean(options.dryRun);
       const debugInfo = {};
+      let dailySummaryMarkdownContent = draft, outputOfCall3 = 'Fixture summary';
       ${dailyTail}
     ({ scheduled: handleScheduled, daily: handleScheduledDaily })`, {
     resolveScheduledModeFromEvent,
@@ -81,7 +84,7 @@ function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fix
     reportScheduledProgress: async () => {},
     checkScheduledOutputHealth: async () => ({ healthy }),
     buildSkippedScheduledResult: (_date, _mode, skipReason) => ({ skipReason }),
-    dailySummaryMarkdownContent: draft, outputOfCall3: 'Fixture summary',
+    draft, evidenceItems, scopeDailyClaims, checkFinal: () => ({ ok: valid }),
     archiveDailyTelegramImages: async () => ({ archivedCount: 0 }),
     telegramImageCandidates: [], allUnifiedData: {}, extractTelegramDailyImageCandidate: () => null,
     normalizeDailyPagesMarkdown: pages.normalizeDailyPagesMarkdown,
@@ -102,6 +105,20 @@ function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fix
   return { actions, scheduled: (event, options = {}) => handlers.scheduled(event, env, {}, null, 'auto', options),
     manual: specifiedDate => handlers.daily({ cron: '' }, env, {}, specifiedDate, {}) };
 }
+
+test('both publication paths apply the same cited corrections and keep the original if validation fails', async () => {
+  const draft = '## 今日焦点 TOP 10\n\n### 8. 视频\n\n**视频直出上限翻倍。** [更新](https://news.test/release)';
+  const evidenceItems = [['Url: https://news.test/release\nContent Summary: 单次最长30秒直出']];
+  for (const valid of [true, false]) {
+    const expected = valid ? draft.replace('视频直出上限翻倍', '单次最长直出 30 秒') : draft;
+    const fixture = publicationFixture({ draft, expected, evidenceItems, valid });
+    const preview = await fixture.scheduled(cron('00'), { dryRun: true });
+    assert.equal(preview.dailyPreviewMarkdown, expected);
+    assert.deepEqual(fixture.actions, []);
+    await fixture.scheduled(cron('00'));
+    assert.deepEqual(fixture.actions, [`write:${date}`, `notify:${date}`]);
+  }
+});
 
 test('the grouped primary and recovering backup crons both notify after writing the full edition', async () => {
   for (const minute of ['00', '12']) {

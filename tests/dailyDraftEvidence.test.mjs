@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { enrichDailySourceMedia } from '../src/dailySourceMedia.js';
 import { sanitizeDuplicateDailySections, removeEmptyDailyTopicSections } from '../src/dailySectionSanitizer.js';
-import { reviewDailyDraft } from '../src/dailyDraftEvidence.js';
+import { reviewDailyDraft, scopeDailyClaims } from '../src/dailyDraftEvidence.js';
 import { analyzeDailyPresentationQuality } from '../src/dailyWritingQuality.js';
 
 const news = (url, title, text) => 'News Title: ' + title + '\nUrl: ' + url + '\nContent Summary: ' + text;
@@ -11,6 +11,39 @@ const media = 'https://www.aibase.com/zh/news/32911';
 const excerpt = news(media, '可灵 Preview', '480p低价样片利于低成本试错，但多步推理稳定性仍需观察。');
 const story = '### 5. 视频模型升级\n\n据 AIBase 整理的[功能说明](' + media + ')，可先看样片。官方同时提示，多步推理稳定性仍在观察中。';
 const plan = (items, reserved = []) => ({ topCandidateItems:items, dedupeReplacementItems:[], allocation:{reserved:{news:reserved}} });
+
+test('single-source limits are not multipliers; preserve the destination, media and the FAQ', () => {
+  const claim = '**长视频直出上限翻倍。**';
+  const item = '### 8. 视频更新\n\n' + claim + ' [更新](' + media + ')';
+  const other = '\n\n![开源模型](https://img.test/1)\n\n## **相关问题**\n\n' + item;
+  const raw = top + item + other;
+  const fact = news(media, '可灵', '单次最长45秒直出');
+  const fixed = scopeDailyClaims(raw, [fact]);
+  assert.equal(fixed, raw.replace(claim, '**单次最长直出 45 秒。**'));
+  assert.equal(scopeDailyClaims(fixed, [fact]), fixed);
+  assert.equal(scopeDailyClaims(raw, [fact + '，上限翻倍']), raw);
+  assert.match(scopeDailyClaims(raw.replace('视频更新', '45 秒直出'), [fact + '，低价样片和正片']), /先看样片，再做正片/);
+  assert.equal(scopeDailyClaims(raw, [fact.replace(media, media + '0')]), raw);
+  const multi = raw.replace('更新]', '1](https://example.org/a) [更新]');
+  assert.equal(scopeDailyClaims(multi, [fact]), multi);
+});
+
+test('preserve source scope for licensing, firsts, dated shares, editorial motives and translation', () => {
+  const first = news('https://x.test/a', 'Acme', 'The first decision model from Acme is an open-weight model. Over 20% of all requests on Platform from mid-September to late October 2026.');
+  const second = news('https://x.test/b', 'Example 曾计划买下书籍来训练 AI', '书籍用于 AI 训练。');
+  const funny = 'Url: https://x.test/c\nContent: 歌词翻译保留旋律。官方列出的语言不含中文。';
+  const raw = top + '### 1. Acme 发布首个决策模型\n\n**开源模型。** [详情](https://x.test/a)。官方引用 Platform 数据，称模型请求已占全部请求的两成以上。\n\n' +
+    '### 2. Example 曾计划买书以规避版权训练\n\n[新闻](https://x.test/b)\n\n' +
+    '## AI趣闻\n\n### 音乐\n\n[功能](https://x.test/c)。官方支持语言列了六种。哼的那段旋律完好保留了，歌词翻译的语言列表里，没有中文。';
+  const result = scopeDailyClaims(raw, [first, second, funny]);
+  assert.match(result, /Acme 发布自家首个决策模型/);
+  assert.match(result, /开放权重模型/);
+  assert.match(result, /Example 曾计划买下书籍来训练 AI/);
+  assert.match(result, /歌词翻译支持的语言有六种。翻到最后，没有中文/);
+  assert.doesNotMatch(result, /已占全部|规避|完好保留/);
+  const supported = first.replace('late October 2026', 'today') + ' open source, world’s first.';
+  assert.equal(scopeDailyClaims(raw, [supported]), raw);
+});
 
 test('the README platform applies to the complete project entry, not just words next to plugin', async () => {
   const url = 'https://github.com/openai/plugins';
