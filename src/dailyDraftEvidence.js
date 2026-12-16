@@ -61,7 +61,16 @@ export function scopeDailyClaims(markdown, items) {
           .replace(/哼的那段旋律完好保留了，歌词翻译的语言列表里，/, '翻到最后，');
       }
       if (fixed === text || !fixed.includes('](' + links[0].url + ')')) return block;
-      return fixed + block.slice(text.length);
+      let media = block.slice(text.length);
+      const headline = s => s.match(/^###\s+\d+\.\s+([^\r\n]+)/)?.[1];
+      const before = headline(text), after = headline(fixed);
+      // Generated image labels repeat the headline. Independent captions stay intact.
+      if (before && after && before !== after) {
+        media = media.replace(/^!\[([^\]\r\n]+)( · 原文(?:封面|配图))\]\((\S+) "([^"\r\n]+)"\)/gm,
+          (s, label, kind, url, title) => label === before && title === before + kind
+            ? '![' + after + kind + '](' + url + ' "' + after + kind + '")' : s);
+      }
+      return fixed + media;
     }).join('');
   });
   return result.map(section => dates.size > 1 && /^##[^\n]*今日摘要/.test(section)

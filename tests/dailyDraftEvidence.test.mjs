@@ -39,6 +39,11 @@ test('preserve source scope for licensing, firsts, dated shares, editorial motiv
   assert.match(result, /Acme 发布自家首个决策模型/);
   assert.match(result, /开放权重模型/);
   assert.match(result, /Example 曾计划买下书籍来训练 AI/);
+  const cover = '![Example 曾计划买书以规避版权训练 · 原文封面](https://img.test/a "Example 曾计划买书以规避版权训练 · 原文封面")';
+  const custom = '![图书馆](https://img.test/b "图书馆")';
+  const photos = '\n\n' + cover + '\n\n' + custom;
+  assert.equal(scopeDailyClaims(raw.replace('\n\n## AI趣闻', photos + '\n\n## AI趣闻'), [first, second, funny]),
+    result.replace('\n\n## AI趣闻', photos.replaceAll('买书以规避版权训练', '买下书籍来训练 AI') + '\n\n## AI趣闻'));
   assert.match(result, /歌词翻译支持的语言有六种。翻到最后，没有中文/);
   assert.doesNotMatch(result, /已占全部|规避|完好保留/);
   const supported = first.replace('late October 2026', 'today') + ' open source, world’s first.';
