@@ -22,6 +22,10 @@ const GEMINI_ACCOUNT_QUESTION = 'Gemini 突然打不开，是账号停用还是�
 const ACCOUNT_WORD = /账号|帐号|账户|\baccounts?\b/i;
 const SUSPENSION_WORD = /停用|暂停|被封|封禁|封号|冻结|\b(?:banned|disabled|suspended)\b/i;
 const MAX_OFFER_CHECKS = 3;
+const SKYDIVE_RELEASE = 'https://openai.com/index/meet-skydive/';
+const SKYDIVE_PRO = /^ChatGPT\s+Pro\s+(100|200|500)刀档\s*[|｜]\s*充值续费[（(]月卡[）)]$/i;
+const isSkydiveStory = title => /\b(?:OpenAI|ChatGPT)\b/i.test(title) && /\bSkydive\b/i.test(title) &&
+  !/复刻|仿品|传闻|泄露|第三方/.test(title);
 const ANTIGRAVITY = /antigravity|反重力/i;
 const MINIMAX_MODEL_FORM = 'M\\d+(?:\\.\\d+)?(?:[ -]+(?:Flash|Pro|Turbo|Highspeed|Lite|Ultra|Plus|Max)){0,3}';
 const MINIMAX_HEAD_MODEL = new RegExp('\\bMiniMax[ -]+(' + MINIMAX_MODEL_FORM +
@@ -387,7 +391,8 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
     const detail = JSON.parse(await fetchText(fetchImpl,
       new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href, timeoutMs)).data;
     if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name || detail.is_sold_out !== false ||
-        !detail.skus?.some(sku => sku.is_active === true && sku.is_sold_out === false && sku.stock_status === 'in_stock')) return null;
+        !detail.skus?.some(sku => sku.is_active === true && sku.is_sold_out === false &&
+          (sku.stock_status === 'in_stock' || (sku.stock_status === 'low_stock' && hasAvailableShopOffer(html, product.url))))) return null;
     if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return null;
     if (miniMaxComparison && !confirmsMiniMaxCodingModels(detail.description?.['zh-CN'], name)) return null;
     return { url: product.url, name };
@@ -432,7 +437,8 @@ function selectProduct(topic, sourceText, products, recentFaqs) {
 export async function loadDailyShopContext(selectedItems, { fetchImpl = fetch, timeoutMs = 5000 } = {}) {
   const sourceText = (selectedItems || []).join('\n');
   const visibleSourceText = sourceText.replace(/^Url:.*$/gmi, '');
-  const candidateTopics = TOPICS.filter((topic) => topic.pattern.test(visibleSourceText));
+  const candidateTopics = TOPICS.filter((topic) => topic.pattern.test(visibleSourceText) ||
+    (topic.name === 'ChatGPT' && visibleSourceText.split('\n').some(isSkydiveStory)));
   const empty = {
     catalogUrl: '', topics: [], sourceText, sourceItems: selectedItems || [],
     candidateTopics: candidateTopics.map((topic) => topic.name),
@@ -859,6 +865,17 @@ export async function ensureDailyFaqProductLinks(markdown, context = {}, { fetch
   return result;
 }
 
+// Cite the dated launch terms, not a claim about future rollout or a store guarantee.
+function skydiveFaq(sourceUrl, product) {
+  const tier = product?.name.match(SKYDIVE_PRO)?.[1];
+  const offer = tier ? '\n\n' + (tier === '500' ? 'Pro 500 多了 Fastest 模式，跑得快，额度也用得快。' : '') +
+    '已经在用 Pro ' + tier + '，快到期了？可以在[爱窝啦·AI账号店查看原号续费](' + product.url + ')。' : '';
+  return '## **❓ 相关问题**\n\n### 想在 ChatGPT 里用 Skydive 操控电脑，需要什么账号？\n\n' +
+    '**个人用户用 Mac，Pro 100 就能起步。** 想试[演示里的屏幕操作](' + sourceUrl + ')，不用直上最高档。' +
+    '按[OpenAI 首发说明](' + SKYDIVE_RELEASE + ')，入口在 Mac 版 ChatGPT，个人 Pro 支持 100、200、500 三档，' +
+    '欧洲经济区、英国和瑞士暂不在首发范围内。' + offer;
+}
+
 function sceneFallback(scene, originalFaq) {
   const { topic, sourceUrl, product, official } = scene;
   if (scene.accountRecovery) return renderGeminiAccountRecoveryFaq(sourceUrl, product);
@@ -962,6 +979,34 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     draftRepeated: [...faqSources].some(key => usedSources.has(faqHistorySourceKey(key))) || publishedSources.some(evidence => cited(evidence) && isUsed(evidence)),
     ...extra,
   } } : context;
+
+  // A feature launch may name OpenAI, not ChatGPT. Bind the exact cited story
+  // before the general Plus-first ranking, including when all Pro offers are used.
+  if (verifyDelivery && /\bSkydive\b/i.test(faqQuestion) && /ChatGPT/i.test(faqQuestion) &&
+      /账号|账户|套餐|会员|订阅|\b(?:Plus|Pro)\b/i.test(faqQuestion)) {
+    const story = publishedSources.find(item => cited(item) && !isUsed(item) &&
+      originalLinks.has(faqSourceKey(item.sourceUrl)) && isSkydiveStory(item.title));
+    if (!story || isRepeatedDailyFaq(faqQuestion, 'ChatGPT', recent)) return withoutOffer('skydive-source-unavailable');
+    selection.matchedSources = 1;
+    const rule = TOPICS.find(topic => topic.name === 'ChatGPT');
+    const offers = context.faqHistoryUnavailable || context.catalogUrl !== CATALOG_URL ? [] :
+      rankProducts(rule, '续费', context.products, recent)
+        .filter(item => context.productUrls?.includes(item.url) && SKYDIVE_PRO.test(item.name))
+        .sort((a, b) => Number(a.name.match(SKYDIVE_PRO)[1]) - Number(b.name.match(SKYDIVE_PRO)[1]))
+        .slice(0, MAX_OFFER_CHECKS);
+    selection.shortlistedOffers = offers.length;
+    let checkedOffers = 0;
+    for (const offer of offers) {
+      checkedOffers++;
+      const product = await verifyAvailableShopProduct(offer, rule, '续费', fetchImpl, timeoutMs);
+      if (!product || product.name !== offer.name) continue;
+      const fallback = skydiveFaq(story.sourceUrl, product);
+      if (isRepeatedDailyFaq(faqQuestionOf(fallback), 'ChatGPT', recent)) return withoutOffer('repeated-faq', {draftRepeated:true});
+      return { ...context, scene: { topic: 'ChatGPT', product, sourceUrl: story.sourceUrl, useVerifiedCopy: true },
+        delivery: { fallback, selection, checkedOffers } };
+    }
+    return withoutOffer('skydive-no-verified-offer', {sourceOnly:skydiveFaq(story.sourceUrl), checkedOffers});
+  }
 
   const renameSource = verifyDelivery && publishedSources.find((evidence) =>
     !isUsed(evidence) && isGrokBuildRename(evidence.title) &&

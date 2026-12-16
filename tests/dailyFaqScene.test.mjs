@@ -418,6 +418,63 @@ function stockPage(url, name, extra = '') {
     }) + '</script>');
 }
 
+async function replaySkydive({ status = 'low_stock', active = true, sold = false, pageStock = true,
+  title = 'OpenAI 发布革命性的新产品 Skydive 跳伞', used = false, historyUnavailable = false, firstRun = false } = {}) {
+  const source = 'https://m.okjike.com/originalPosts/6b20707ddad3a5d399f1e04d';
+  const body = '## 今日焦点 TOP 10\n\n### 4. OpenAI Skydive 发布\n\n[电脑操作演示](' + source + ')\n\n';
+  const faq = '## **❓ 相关问题**\n\n### 想在 ChatGPT 里用 Skydive 操控电脑，需要什么账号？\n\n' +
+    '**Skydive 集成在 ChatGPT 内**，根据[即刻帖子](' + source + ')，目前官方未明确公布免费与付费层级的分界。';
+  const products = ['Plus', 'Pro 100刀档', 'Pro 200刀档', 'Pro 500刀档'].map((tier, i) =>
+    ({ url: 'https://www.aivora.cn/products/plan-' + i, name: 'ChatGPT ' + tier + '｜充值续费（月卡）' }));
+  const last = products.at(-1);
+  const recentFaqs = firstRun ? [] : [{ productUrls: products.slice(1, used ? 4 : 3).map(x => x.url) }];
+  const fetchImpl = async url => {
+    if (url === last.url) return pageStock ? stockPage(url, last.name) :
+      new Response('<link rel="canonical" href="' + url + '"><h1>' + last.name + '</h1>');
+    if (url === last.url.replace('/products/', '/api/v1/public/products/')) {
+      return Response.json({data:{slug:'plan-3', title:{'zh-CN':last.name}, is_sold_out:false,
+        skus:[{is_active:active, is_sold_out:sold, stock_status:status}]}});
+    }
+    for (const product of products.slice(0, 3)) {
+      if (url === product.url) return stockPage(url, product.name);
+      if (url === product.url.replace('/products/', '/api/v1/public/products/')) return detailPage(product.url, product.name);
+    }
+    return new Response('', {status:404});
+  };
+  const ctx = await loadDailyFaqSceneContext(body + faq, ['News Title: ' + title + '\nUrl: ' + source],
+    {catalogUrl:'https://www.aivora.cn/products', products, productUrls:products.map(x => x.url),
+      topics:['ChatGPT'], recentFaqs, faqHistoryUnavailable:historyUnavailable}, {fetchImpl, verifyDelivery:true});
+  const final = await ensureDailyFaqProductLinks(body + faq, ctx, {fetchImpl});
+  assert.ok(final.markdown.startsWith(body));
+  return { ...final, ctx, source, last };
+}
+
+test('Dec 16: a cited OpenAI feature is not a Plus entitlement; only the unused verified Pro renewal fits', async () => {
+  const result = await replaySkydive();
+  assert.deepEqual(result.links.map(link => link.url), [result.last.url]);
+  assert.equal(result.ctx.scene.useVerifiedCopy, true);
+  assert.ok(result.markdown.includes('https://openai.com/index/meet-skydive/'));
+  assert.ok(result.markdown.slice(result.markdown.indexOf('相关问题')).includes(result.source));
+  assert.doesNotMatch(result.markdown, /官方未明确|plan-0/);
+});
+
+test('Dec 16: discover a feature-only OpenAI title and prefer the lowest eligible tier', async () => {
+  const shop = await loadDailyShopContext(['News Title: OpenAI 发布 Skydive'], {fetchImpl: async () => new Response('')});
+  assert.deepEqual(shop.candidateTopics, ['ChatGPT']);
+  const result = await replaySkydive({firstRun:true});
+  assert.match(result.links[0].url, /plan-1$/);
+  assert.doesNotMatch(result.markdown, /Fastest/);
+});
+
+test('Dec 16: no sale from unverified stock, stale history, another topic or a cheaper unrelated plan', async () => {
+  for (const options of [{used:true}, {historyUnavailable:true}, {active:false}, {sold:true}, {status:'out_of_stock'},
+    {status:'unknown'}, {pageStock:false}, {title:'OpenAI 发布其他工具'}, {title:'第三方复刻 Skydive'}]) {
+    const result = await replaySkydive(options);
+    assert.equal(result.links.length, 0, JSON.stringify(options));
+    assert.doesNotMatch(result.markdown, /www\.aivora\.cn/);
+  }
+});
+
 function detailPage(productUrl, name) {
   return Response.json({ data: { slug: productUrl.split('/').at(-1), title: { 'zh-CN': name }, is_sold_out: false,
     skus: [{ is_active: true, is_sold_out: false, stock_status: 'in_stock' }] } });
