@@ -130,6 +130,7 @@ import {
 import { ensureDailyMediaCoverage, repairDailyMediaReferences } from '../dailyMediaCoverage.js';
 import { archiveDailyTelegramImages, extractTelegramDailyImageCandidate } from '../dailyTelegramImageArchive.js';
 import { enrichDailySourceMedia } from '../dailySourceMedia.js';
+import { reviewDailyDraft } from '../dailyDraftEvidence.js';
 import { extractNumberedDailyItems } from '../dailyMarkdownItems.js';
 import {
     buildDailyGenerationPromptInput,
@@ -767,7 +768,9 @@ function getDuplicateDailyTopSourceUrls(markdown) {
 function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssues, dateStr, selected, fun) {
     const duplicateTopSourceUrls = getDuplicateDailyTopSourceUrls(invalidMarkdown);
     const used = new Set(extractNumberedDailyItems(invalidMarkdown).flatMap(item => item.bodyLinks.map(link => link.url).concat(item.url)));
-    const { topCandidateItems, dedupeReplacementItems } = getDailyPromptPlan(selected, fun);
+    const { topCandidateItems, dedupeReplacementItems, allocation } = getDailyPromptPlan(selected, fun);
+    const misplaced = allocation.reserved.news.map(item => /^Url:[ \t]*(\S+)/im.exec(item)?.[1])
+        .filter(url => url && used.has(url));
     const unused = [...topCandidateItems, ...dedupeReplacementItems]
         .map(item => /^Url:[ \t]*(\S+)/im.exec(item)?.[1])
         .filter(url => url && !used.has(url));
@@ -779,6 +782,7 @@ function buildDailyRepairPrompt(basePromptInput, invalidMarkdown, validationIssu
         `这次重写的目标日期是 ${dateStr}。`,
         "上一次输出存在这些问题：",
         ...(validationIssues || []).map((issue) => `- ${issue}`),
+        ...misplaced.map(url => `- ${url} 只写进产品或行业栏目一次。焦点原位置用未写的 TOP 候选或去重备用替换。`),
         "",
         "请严格遵守以下规则：",
         `- 只输出从 \`## **🔥 今日焦点 TOP ${DAILY_TOP_TARGET}**\` 开始的 Markdown 正文，不要生成今日摘要、快速导航、前言、备注、AI思考或规则说明`,
@@ -1515,11 +1519,13 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         : '';
     const finalSourceCheck = [
         '成稿前对照每条原帖：谁做的动作就写谁。作者用工具，不是工具代替作者生活、测试或下判断。',
+        '媒体判断不写成官方表态。仓库只写明示的目标平台，示例不等于规范。栏目新闻候选留给对应栏目，不在焦点重复使用。',
         '保留“可能、估计、自述”等限定词和数字所属周期，不确定就略去数字。复核代码不代表证实全部结论，个人感受不改写成最高、最快或排名。',
         '每句只说一件事，长句在数字或转折前断开。链接圈住一个具体动作，不重复标题；每条另挑两个短关键词加粗。只输出正文。',
     ].join('\n');
     const promptSuffix = `${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}\n\n${finalSourceCheck}`;
     const outputOfCall2User = sourcePrompt + promptSuffix;
+    const draftPlan = getDailyPromptPlan(selectedContentItems, options.dailyFunContentItems);
 
     let outputOfCall2 = await generateContentWithTransportFallback(
         dailyBodyGenerationEnv,
@@ -1529,6 +1535,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
     outputOfCall2 = removeMarkdownCodeBlock(outputOfCall2);
     outputOfCall2 = convertPlaceholdersToMarkdownImages(outputOfCall2);
     outputOfCall2 = normalizeMarkdownImageSyntax(outputOfCall2);
+    outputOfCall2 = reviewDailyDraft(outputOfCall2, draftPlan, options.newsSources);
     debugInfo.outputHasMediaBeforeFallback = containsRenderedMedia(outputOfCall2);
     const cleanedOutput = repairDailyMediaReferences(outputOfCall2, mediaCandidates);
     outputOfCall2 = cleanedOutput.markdown;
@@ -1606,6 +1613,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         repairedOutputOfCall2 = removeMarkdownCodeBlock(repairedOutputOfCall2);
         repairedOutputOfCall2 = convertPlaceholdersToMarkdownImages(repairedOutputOfCall2);
         repairedOutputOfCall2 = normalizeMarkdownImageSyntax(repairedOutputOfCall2);
+        repairedOutputOfCall2 = reviewDailyDraft(repairedOutputOfCall2, draftPlan, options.newsSources);
         const cleanedRepairedOutput = repairDailyMediaReferences(repairedOutputOfCall2, mediaCandidates);
         repairedOutputOfCall2 = cleanedRepairedOutput.markdown;
         debugInfo.mismatchedTopImagesRemoved += cleanedRepairedOutput.correctedCount + cleanedRepairedOutput.removedCount;
@@ -3037,6 +3045,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
             minimumTopicSections,
             authorPosts,
             dailyFunContentItems,
+            newsSources: allUnifiedData?.news,
             standaloneFunStories,
             allowedTopGithubProjectUrls,
             dryRun,
@@ -3092,6 +3101,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
                         minimumIndustryItems,
                         minimumTopicSections,
                         dailyFunContentItems: alternate.dailyFunContentItems,
+                        newsSources: allUnifiedData?.news,
                         standaloneFunStories: alternate.standaloneFunStories,
                         allowedTopGithubProjectUrls: alternate.allowedTopGithubProjectUrls,
                         sourceReselection: true,

@@ -115,6 +115,7 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
       links.find((item) => /^https:\/\/github\.com\/[^/]+\/[^/?#]+\/?$/.test(item.url));
     if (!link) continue;
     targets.push({ link, item: bySource.get(dailyMediaSourceKey(link.url)),
+      projectBlock: /开源\s*TOP\s*项目/i.test(section) && links.length === 1 ? match[0] : '',
       title: match[0].match(/^###\s+(?:\d+\.\s*)?([^\r\n]+)/)?.[1] || '原文配图' });
   }
   // Late project sections must share the bounded page budget with earlier news.
@@ -183,6 +184,21 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
           const readme = JSON.parse(await boundedText(response));
           const text = new TextDecoder().decode(Uint8Array.from(atob(String(readme.content || '').replace(/\s/g, '')), (char) => char.charCodeAt(0)));
           if (!readme.download_url?.startsWith(`https://raw.githubusercontent.com/${repo[1]}/`)) throw new Error('unverified-readme-base');
+          // Reuse only an explicit, single-platform purpose in this repository's README.
+          if (target.projectBlock && title.toLowerCase().startsWith(repo[1].toLowerCase() + '：')) {
+            const intro = text.slice(0, 800).trim().replace(/^#[^\n]*\s+/, '').match(/^This (?:repository|repo) (?:contains|provides) (?:a (?:curated )?collection of )?(Codex|ChatGPT|Claude Code|Gemini) plugin examples\.(?:\s*\n|$)/);
+            if (intro && !/并非|不是|不支持|不同于|对比|兼容|迁移|而非|区别/.test(target.projectBlock)) {
+              const corrected = target.projectBlock
+                .replace(/\b(?:ChatGPT|Codex|Claude Code|Gemini)(?= *插件)/gi, intro[1])
+                .replace(/插件(?:系统的)?参考实现(?:和|与)(?:接入规范|规范说明)|插件示例与规范/g, '插件开发示例')
+                .replace(/插件开发标准写法/g, '插件开发方法');
+              if (corrected !== target.projectBlock) {
+                target.corrected = corrected;
+                row.title = corrected.split(/\r?\n/, 1)[0].slice(4);
+                row.pluginPlatform = intro[1];
+              }
+            }
+          }
           images = extractSourcePageImages(text, readme.download_url, { readme: true });
           if (!images.length) {
             for (const match of text.matchAll(/(?<!!)\[[^\]]+\]\(([^\s)]+\.md(?:#[^\s)]*)?)\)/g)) {
@@ -211,7 +227,7 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
       for (const image of images.slice(0, 2)) {
         try {
           if (!await imageWorks(image.url)) continue;
-          const caption = `${title.replace(/[\[\]"'\r\n]+/g, ' ').slice(0, 45)} · ${image.origin === 'readme' ? 'README 展示图' : image.origin === 'project-doc' ? '项目文档原图' : image.origin === 'article-cover' ? '原文封面' : '原文配图'}`;
+          const caption = `${row.title.replace(/[\[\]"'\r\n]+/g, ' ').slice(0, 45)} · ${image.origin === 'readme' ? 'README 展示图' : image.origin === 'project-doc' ? '项目文档原图' : image.origin === 'article-cover' ? '原文封面' : '原文配图'}`;
           candidates.push({ url: link.url, title: caption, placeholders: [`![${caption}](${image.url} "${caption}")`] });
           row.status = 'verified'; row.imageUrl = image.url; row.origin = image.origin;
           return;
@@ -223,7 +239,11 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
     await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
       while (cursor < targets.length && !controller.signal.aborted) await processTarget(targets[cursor++]);
     }));
-    const covered = ensureDailyMediaCoverage(content, candidates, Number.MAX_SAFE_INTEGER, { coverEverySource: true });
+    let reviewed = content;
+    for (const target of targets) {
+      if (target.corrected) reviewed = reviewed.replace(target.projectBlock, () => target.corrected);
+    }
+    const covered = ensureDailyMediaCoverage(reviewed, candidates, Number.MAX_SAFE_INTEGER, { coverEverySource: true });
     return { ...covered, requestCount, pageCount, rows, candidates };
   } finally { clearTimeout(timer); }
 }
