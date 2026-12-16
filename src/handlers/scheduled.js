@@ -1521,7 +1521,8 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         '成稿前对照每条原帖：谁做的动作就写谁。作者用工具，不是工具代替作者生活、测试或下判断。',
         '媒体判断不写成官方表态。仓库只写明示的目标平台，示例不等于规范。栏目新闻候选留给对应栏目，不在焦点重复使用。',
         '保留“可能、估计、自述”等限定词，核对数字所属对象和周期，样片不能套用正片价。不确定就略去数字。普通缺陷不写成安全漏洞，复核代码不代表证实全部结论，个人感受不改写成最高、最快或排名。',
-        '每句只说一件事，长句在数字或转折前断开。链接圈住一个具体动作，不重复标题；每条另挑两个短关键词加粗。只输出正文。',
+        '每句只说一件事，尽量在 45 字内。数字、转折或新主语另起一句，用句号，不用分号串联。拆句不另起段，不删关键信息。',
+        '链接只圈住句中一个具体动作，优先 6 至 14 字，不用来源名或整条标题做链接。每条另挑两个短关键词加粗。只输出正文。',
     ].join('\n');
     const promptSuffix = `${shopPrompt ? `\n\n${shopPrompt}` : ''}${retryInstruction}\n\n${finalSourceCheck}`;
     const outputOfCall2User = sourcePrompt + promptSuffix;
