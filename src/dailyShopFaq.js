@@ -232,7 +232,7 @@ async function fetchText(fetchImpl, url, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchImpl(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`${url} returned ${response.status}`), { status: response.status });
     return await response.text();
   } finally {
     clearTimeout(timer);
@@ -381,23 +381,40 @@ function hasAvailableShopOffer(html, url) {
   return false;
 }
 
-async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, { accountRecovery, miniMaxComparison } = {}) {
+async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, selection, { accountRecovery, miniMaxComparison } = {}) {
+  const skip = reason => {
+    const issues = selection.offerIssues ??= {};
+    issues[reason] = (issues[reason] || 0) + 1;
+    return null;
+  };
+  // One extra GET across the entire FAQ, never retry a negative stock or identity check.
+  let stage = 'page';
+  const read = async url => {
+    try { return await fetchText(fetchImpl, url, timeoutMs); }
+    catch (error) {
+      const timeout = ['AbortError', 'TimeoutError'].includes(error.name);
+      if (selection.offerRetry || !(timeout || error instanceof TypeError || [502,503,504].includes(error.status))) throw error;
+      selection.offerRetry = stage + (timeout ? '-timeout' : error.status ? '-http-' + error.status : '-network');
+      return fetchText(fetchImpl, url, timeoutMs);
+    }
+  };
   try {
-    const html = await fetchText(fetchImpl, product.url, timeoutMs);
+    const html = await read(product.url);
     const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
     if (extractCanonical(html) !== product.url || !eligibleProduct(topic, name, sourceText) ||
-        (/半价/.test(name) && !/半价资格/.test(readableText(html)))) return null;
+        (/半价/.test(name) && !/半价资格/.test(readableText(html)))) return skip('page-mismatch');
     const slug = new URL(product.url).pathname.split('/').pop();
-    const detail = JSON.parse(await fetchText(fetchImpl,
-      new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href, timeoutMs)).data;
-    if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name || detail.is_sold_out !== false ||
+    stage = 'sku';
+    const detail = JSON.parse(await read(new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href)).data;
+    if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name) return skip('sku-mismatch');
+    if (detail.is_sold_out !== false ||
         !detail.skus?.some(sku => sku.is_active === true && sku.is_sold_out === false &&
-          (sku.stock_status === 'in_stock' || (sku.stock_status === 'low_stock' && hasAvailableShopOffer(html, product.url))))) return null;
-    if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return null;
-    if (miniMaxComparison && !confirmsMiniMaxCodingModels(detail.description?.['zh-CN'], name)) return null;
+          (sku.stock_status === 'in_stock' || (sku.stock_status === 'low_stock' && hasAvailableShopOffer(html, product.url))))) return skip('sku-unavailable');
+    if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return skip('account-terms');
+    if (miniMaxComparison && !confirmsMiniMaxCodingModels(detail.description?.['zh-CN'], name)) return skip('model-terms');
     return { url: product.url, name };
-  } catch {
-    return null;
+  } catch (error) {
+    return skip(stage + (error.status ? '-http-' + error.status : '-' + error.name));
   }
 }
 
@@ -1028,8 +1045,12 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     let checkedOffers = 0;
     for (const offer of offers) {
       checkedOffers++;
-      const product = await verifyAvailableShopProduct(offer, rule, '续费', fetchImpl, timeoutMs);
-      if (!product || product.name !== offer.name) continue;
+      const product = await verifyAvailableShopProduct(offer, rule, '续费', fetchImpl, timeoutMs, selection);
+      if (!product) continue;
+      if (product.name !== offer.name) {
+        selection.offerNameMismatch = true;
+        continue;
+      }
       const fallback = skydiveFaq(story.sourceUrl, product);
       if (isRepeatedDailyFaq(faqQuestionOf(fallback), 'ChatGPT', recent)) return withoutOffer('repeated-faq', {draftRepeated:true});
       return { ...context, scene: { topic: 'ChatGPT', product, sourceUrl: story.sourceUrl, useVerifiedCopy: true },
@@ -1059,7 +1080,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         if (freshProduct) {
           selection.shortlistedOffers = 1;
           const verified = await verifyAvailableShopProduct(freshProduct, TOPICS.find(topic => topic.name === 'Grok'),
-            'Grok Build 续费', fetchImpl, timeoutMs);
+            'Grok Build 续费', fetchImpl, timeoutMs, selection);
           if (verified && GROK_BUILD_RENEWAL.test(verified.name)) product = verified;
         }
       }
@@ -1147,7 +1168,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     if (!references.has(officialUrl)) references.set(officialUrl, loadFaqReference(officialUrl, fetchImpl, timeoutMs));
     const [official, verified] = await Promise.all([
       references.get(officialUrl),
-      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, scene)
+      product ? verifyDelivery ? verifyAvailableShopProduct(product, rule, useText, fetchImpl, timeoutMs, selection, scene)
         : fetchText(fetchImpl, product.url, timeoutMs).then(html => {
           const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
           return extractCanonical(html) === product.url && eligibleProduct(rule, name, useText) ? { ...product, name } : null;
@@ -1159,7 +1180,15 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         ? 'missing-evidence' : '';
     return { ...scene, official, product: rejected ? null : verified, rejected };
   }
-  const ranked = fresh.map(candidate => ({ candidate, offers: offersFor(candidate) }));
+  const ranked = fresh.map(candidate => {
+    let offers = offersFor(candidate);
+    // A replacement question can be checked before spending a scarce verification slot.
+    if (verifyDelivery && recent.length && !candidate.faqMatch) {
+      offers = offers.filter(product => !isRepeatedDailyFaq(
+        faqQuestionOf(sceneFallback({ ...candidate, product }, '')), candidate.topic, recent));
+    }
+    return { candidate, offers };
+  });
   if (!verifyDelivery) {
     const { candidate, offers } = ranked.find(entry => entry.offers.length) || ranked[0];
     return { ...context, scene: await verifyScene({ ...candidate, product: offers[0] }) };

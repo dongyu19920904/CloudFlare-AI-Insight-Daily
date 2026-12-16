@@ -39,7 +39,19 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
   const dedicated = sections.filter(s => /^##[^\n]*(?:产品与功能更新|行业变化与个人影响|行业展望与社会影响)/.test(s));
   const owned = new Set(dedicated.flatMap(s => extractDailyMarkdownLinks(s).map(link => key(link.url))));
   const focus = sections.find(s => /^##[^\n]*今日焦点/.test(s));
+  const social = sections.find(s => /^##[^\n]*社媒精选/.test(s))?.split(/^### /m).slice(1) || [];
   let output = markdown;
+  for (const section of dedicated) {
+    for (const block of section.split(/^### /m).slice(1)) {
+      const links = extractDailyMarkdownLinks(block);
+      if (links.length !== 1) continue;
+      const evidence = summary(sources.get(key(links[0].url)) || '');
+      if (/\bchecks for proven bugs\b/i.test(evidence) && !/漏洞|vulnerabilit|security/i.test(evidence)) {
+        const fixed = block.replace(/自动检测代码中的已知漏洞模式/g, '检查代码中已证实的缺陷');
+        if (fixed !== block) output = output.replace('### ' + block, () => '### ' + fixed);
+      }
+    }
+  }
   for (const story of extractNumberedDailyItems(focus)) {
     const id = key(story.url);
     const source = sources.get(id);
@@ -54,12 +66,26 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
       }
     }
     const evidence = summary(source);
+    let fixed = story.block;
+    const price = evidence.match(/正片\s*(?:最低|低至|起价)\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*(?:s|秒)/i)?.[1];
+    if (price && /样片/.test(evidence) && !/样片[^，。；\n]{0,16}\d+\s*元/.test(evidence)) {
+      fixed = fixed.replace(/((?:\d+p\s*)?样片)(?:定价|价格为?)\s*\*{0,2}(\d+(?:\.\d+)?)\s*元\/秒\*{0,2}起，(?=可以)/g,
+        (match, label, amount) => amount === price ? '正片最低 **' + price + ' 元/秒**。' + label : match);
+    }
+    // Only omit an unlinked aside when the author's linked post covers the same event.
+    fixed = fixed.replace(/([。！？])([\w\p{Script=Han}-]{2,24})\s*在(?:即刻|推文中|帖子中)补充(?:说|道)，([^。！？\n[\]]{8,160})。/gu,
+      (match, pause, author, aside) => {
+        const when = aside.match(/发布不到\s*\d+\s*小时/)?.[0];
+        const topic = aside.match(/\b[A-Za-z][A-Za-z0-9-]{4,}\b/g) || [];
+        return when && social.some(post => post.includes(author) && post.includes(when) &&
+          topic.some(term => post.includes(term)) && extractDailyMarkdownLinks(post).length) ? pause : match;
+      });
     if (/报道|整理|媒体/.test(story.body) && /仍需观察|有待验证|尚待观察|需进一步验证/.test(evidence) &&
         !/官方|厂商|公司(?:提示|提醒|表示)/.test(evidence)) {
-      const fixed = story.block.replace(/([。！？]\s*)官方(?:同时|也)?(?:提示|提醒)(?=[，：]([^，。！？\n]{4,36}?)(?:仍需观察|仍在观察|有待验证|尚待观察|需进一步验证))/g,
+      fixed = fixed.replace(/([。！？]\s*)官方(?:同时|也)?(?:提示|提醒)(?=[，：]([^，。！？\n]{4,36}?)(?:仍需观察|仍在观察|有待验证|尚待观察|需进一步验证))/g,
         (match, pause, subject) => evidence.includes(subject) ? pause + '报道同时提到' : match);
-      if (fixed !== story.block) output = output.replace(story.block, () => fixed);
     }
+    if (fixed !== story.block) output = output.replace(story.block, () => fixed);
   }
   return output;
 }

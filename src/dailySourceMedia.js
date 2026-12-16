@@ -189,6 +189,10 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
             const intro = text.slice(0, 800).trim().replace(/^#[^\n]*\s+/, '').match(/^This (?:repository|repo) (?:contains|provides) (?:a (?:curated )?collection of )?(Codex|ChatGPT|Claude Code|Gemini) plugin examples\.(?:\s*\n|$)/);
             if (intro && !/并非|不是|不支持|不同于|对比|兼容|迁移|而非|区别/.test(target.projectBlock)) {
               const corrected = target.projectBlock
+                .replace(/(?:OpenAI|Google|Anthropic) (?:官方(?:维护的)?)?插件开发示例/g, intro[1] + ' 插件开发示例')
+                .replace(/插件接入规范/g, '插件示例的组织方式')
+                .replace(/希望在自有应用中集成 (?:OpenAI|Google|Anthropic) 插件能力的 Web 开发者，[^。\n\[]{0,90}接口调用格式。/g,
+                  () => '想写 ' + intro[1] + ' 插件，可以先对照仓库里的示例。')
                 .replace(/\b(?:ChatGPT|Codex|Claude Code|Gemini)(?= *插件)/gi, intro[1])
                 .replace(/插件(?:系统的)?参考实现(?:和|与)(?:接入规范|规范说明)|插件示例与规范/g, '插件开发示例')
                 .replace(/插件开发标准写法/g, '插件开发方法');

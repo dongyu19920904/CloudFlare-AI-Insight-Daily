@@ -50,11 +50,51 @@ test('only the cited repository README can correct the target of a plugin exampl
   assert.equal(await replay('A collection for several platforms.\n' + intro), input);
 });
 
+test('TOP does not repeat a separate linked social item by the same author about the same launch', () => {
+  const p = plan([news(media, '工具发布', '新功能')]);
+  const main = top + '### 3. Skydive 发布\n\n[操作电脑](' + media + ')。';
+  const aside = 'hidecloud 在即刻补充说，发布不到 12 小时已出现大量套壳的“开源版 Skydive”。';
+  const post = '\n\n## **◉ 社媒精选**\n\n### Skydive\n\nhidecloud 在[即刻](https://m.okjike.com/originalPosts/123)指出，Skydive 发布不到 12 小时已有多款套壳。';
+  assert.equal(reviewDailyDraft(main + aside + post,p),main + post);
+  for (const other of ['',post.replace('hidecloud','other'),post.replaceAll('Skydive','Other'),post.replace('12 小时','24 小时')]) {
+    assert.equal(reviewDailyDraft(main + aside + other,p),main + aside + other);
+  }
+});
+
+test('a price explicitly attributed to the final render cannot be used for the sample', () => {
+  const proof = news(media, '视频 Preview', '480p样片低成本验证，正片 最低 0.57元/s');
+  const text = top + '### 4. 视频更新\n\n[可灵视频更新](' + media + ')。480p 样片定价 **0.57 元/秒**起，可以低成本验证效果再出正片。';
+  const fixed = reviewDailyDraft(text,plan([proof]));
+  assert.match(fixed,/正片.{0,10}0\.57 元\/秒/);
+  assert.doesNotMatch(fixed,/样片定价/);
+  assert.equal(reviewDailyDraft(fixed,plan([proof])),fixed);
+  assert.equal(reviewDailyDraft(text,plan([proof.replace('0.57','0.67')])),text);
+  assert.equal(reviewDailyDraft(text,plan([proof.replace('正片','样片')])),text);
+});
+
+test('the exact README can specify a missing platform without a guessed integration contract', async () => {
+  const url = 'https://github.com/openai/plugins';
+  const text = '## **开源 TOP 项目**\n\n### openai/plugins：OpenAI 官方插件开发示例库\n\n[openai/plugins 仓库](' + url + ')收录了 OpenAI 官方维护的插件开发示例，帮助开发者了解插件接入规范。今日新增 **106 Stars**。';
+  const fetchImpl=async()=>Response.json({download_url:'https://raw.githubusercontent.com/openai/plugins/main/README.md',
+    content:btoa('# Plugins\n\nThis repository contains a curated collection of Codex plugin examples.')});
+  const {markdown}=await enrichDailySourceMedia(text,{project:[{url}]},{},{fetchImpl});
+  assert.match(markdown,/openai\/plugins：Codex 插件开发示例/);
+  assert.doesNotMatch(markdown,/接入规范/);
+  assert.ok(markdown.includes(url) && markdown.includes('106 Stars'));
+});
+
 const feature = 'https://openai.com/business/customer-stories/meesho-code-review-codex';
 const support = '咕咕在底层直接支持 14 种 Agent harness，分别是 Claude Code、Codex、OpenCode、Qwen Code。';
 const release = news('https://linux.do/t/topic/3367494', '【开源自荐】咕咕，企业级、生产可用的开源联机版 Grokbot，底层直接支持 Claude Code、Codex、OpenCode 等 14 种 Agent',
   '介绍下我们的新项目咕咕，我们是来自国智院和上交的开源小组。 咕咕 是一个数字员工与团队协作平台，要解决人加人加 AI 的工作场景。我们发现人和多个 Agent 之间的分工与交接也需要一层框架，我们称它为协作层的 harness。');
 const dedicated = news(feature, 'OpenAI 客户案例', 'Meesho uses Codex for code review.');
+test('a customer case about confirmed bugs is not a claim about security vulnerabilities', () => {
+  const text = top + '\n\n## 产品与功能更新\n\n### 客户案例\n\n[客户案例](' + feature + ')：系统会自动检测代码中的已知漏洞模式。';
+  const evidence = news(feature,'案例','This system checks for proven bugs.');
+  assert.match(reviewDailyDraft(text,plan([evidence])),/检查代码中已证实的缺陷/);
+  assert.equal(reviewDailyDraft(text,plan([evidence + ' Security vulnerabilities included.'])),text);
+  assert.equal(reviewDailyDraft(text,plan([dedicated])),text);
+});
 const section = '\n\n## **产品与功能更新**\n\n### Meesho 代码审查\n\n[人工复核高风险变更](' + feature + ')。';
 const line = n => '### ' + n + '. 测试 ' + n + '\n\n[独立事件](https://different.example/' + n + ')。';
 const duplicate = top + Array.from({length:10},(_,i)=>i===8 ? '### 9. Meesho 审查\n\n[高风险转人工](' + feature + '/?utm_source=rss)。' : line(i+1)).join('\n\n---\n\n') + section;

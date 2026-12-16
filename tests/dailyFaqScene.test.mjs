@@ -418,7 +418,7 @@ function stockPage(url, name, extra = '') {
     }) + '</script>');
 }
 
-async function replaySkydive({ status = 'low_stock', active = true, sold = false, pageStock = true,
+async function replaySkydive({ status = 'low_stock', active = true, sold = false, pageStock = true, inject,
   title = 'OpenAI 发布革命性的新产品 Skydive 跳伞', used = false, historyUnavailable = false, firstRun = false } = {}) {
   const source = 'https://m.okjike.com/originalPosts/6b20707ddad3a5d399f1e04d';
   const body = '## 今日焦点 TOP 10\n\n### 4. OpenAI Skydive 发布\n\n[电脑操作演示](' + source + ')\n\n';
@@ -429,6 +429,8 @@ async function replaySkydive({ status = 'low_stock', active = true, sold = false
   const last = products.at(-1);
   const recentFaqs = firstRun ? [] : [{ productUrls: products.slice(1, used ? 4 : 3).map(x => x.url) }];
   const fetchImpl = async url => {
+    const failure = inject?.(String(url), last.url);
+    if (failure) return failure;
     if (url === last.url) return pageStock ? stockPage(url, last.name) :
       new Response('<link rel="canonical" href="' + url + '"><h1>' + last.name + '</h1>');
     if (url === last.url.replace('/products/', '/api/v1/public/products/')) {
@@ -464,6 +466,31 @@ test('Dec 16: discover a feature-only OpenAI title and prefer the lowest eligibl
   const result = await replaySkydive({firstRun:true});
   assert.match(result.links[0].url, /plan-1$/);
   assert.doesNotMatch(result.markdown, /Fastest/);
+});
+
+test('one transient product read can recover the only unused Pro tier; no bypass or second retry', async () => {
+  let reads = 0;
+  const recovered = await replaySkydive({inject(url, last) {
+    if (url === last && ++reads === 1) throw new DOMException('timeout', 'AbortError');
+  }});
+  assert.equal(reads, 2);
+  assert.deepEqual(recovered.links.map(l=>l.url), [recovered.last.url]);
+  assert.equal(recovered.ctx.delivery.selection.offerRetry, 'page-timeout');
+  for (const status of [404, 429, 503]) {
+    let hits = 0;
+    const result = await replaySkydive({inject(url) {
+      if (url.endsWith('/public/products/plan-3')) {
+        hits++;
+        return new Response('', {status});
+      }
+    }});
+    assert.equal(hits, status === 503 ? 2 : 1);
+    assert.equal(result.links.length, 0);
+    assert.equal(result.ctx.delivery.selection.offerIssues['sku-http-' + status], 1);
+  }
+  const sold = await replaySkydive({sold:true});
+  assert.equal(sold.ctx.delivery.selection.offerIssues['sku-unavailable'],1);
+  assert.equal(sold.links.length,0);
 });
 
 test('Dec 16: no sale from unverified stock, stale history, another topic or a cheaper unrelated plan', async () => {
