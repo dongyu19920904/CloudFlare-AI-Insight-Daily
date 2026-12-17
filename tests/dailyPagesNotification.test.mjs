@@ -75,6 +75,7 @@ function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fix
       const dateStr = specifiedDate || getISODate();
       const dryRun = Boolean(options.dryRun);
       const debugInfo = {};
+      const finalRules = {};
       let dailySummaryMarkdownContent = draft, outputOfCall3 = 'Fixture summary';
       ${dailyTail}
     ({ scheduled: handleScheduled, daily: handleScheduledDaily })`, {
@@ -175,7 +176,7 @@ test('legacy HTTP videos emitted by the Worker become links before the Pages imp
   assert.match(safe, /<video controls[^>]* src="https:\/\/media\.example\.test\/new\.mp4"><\/video>/);
   assert.doesNotMatch(safe, /src="http:\/\/|user:password/);
   const schedule = readFileSync(new URL('../src/handlers/scheduled.js', import.meta.url), 'utf8');
-  assert.match(schedule, /normalizeDailyPagesMarkdown\(publicationMarkdown\);\s+await commitDailyOutputs\(env, dateStr, publicationMarkdown\)/);
+  assert.match(schedule, /normalizeDailyPagesMarkdown\(publicationMarkdown\);\s+return publishValidatedDaily\(env, dateStr, publicationMarkdown,/);
 });
 
 const tick = String.fromCharCode(96);

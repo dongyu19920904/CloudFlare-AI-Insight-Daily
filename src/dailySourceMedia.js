@@ -147,7 +147,7 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
     if (!url) throw new Error('non-public-source-url');
     for (let redirects = 0; redirects <= 2; redirects += 1) {
       if (controller.signal.aborted) throw new Error('media-deadline');
-      if (requestCount >= 18) throw new Error('media-request-budget');
+      if (requestCount >= Math.min(18, dependencies.maxRequests ?? 18)) throw new Error('media-request-budget');
       requestCount += 1;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
       const response = await fetchImpl(url, { signal, redirect: 'manual', headers: {

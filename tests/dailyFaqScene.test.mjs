@@ -6,6 +6,7 @@ import { buildStandaloneDailyFaqPromptInput, normalizeStandaloneDailyFaqSection,
   insertStandaloneDailyFaq, withDailyFaqDeadline, getStandaloneDailyFaqSystemPrompt,
   loadRecentDailyFaqs, rememberPublishedDailyFaq, isRepeatedDailyFaq, DAILY_FAQ_SECTION } from '../src/dailyStandaloneFaq.js';
 import { finalizeDailyShopFaq, ensureDailyFaqProductLinks, loadDailyFaqSceneContext, loadDailyShopContext } from '../src/dailyShopFaq.js';
+import { countedShopFetch } from '../src/dailyPublicationGuard.js';
 
 const sourceUrl = 'https://github.com/example/skills';
 const sourceText = `Project Name: skills\nUrl: ${sourceUrl}\nDescription: Claude Code 工作流技能库`;
@@ -339,11 +340,13 @@ assert.ok(start >= 0 && end > start);
 function runOptional(overrides = {}) {
   return vm.runInNewContext(`(async function(markdown, shopContext = {}, input = {}) {
     let dailySummaryMarkdownContent = markdown; let validation = {ok:true}; const debugInfo = {};
+    const fetchImpl = countedShopFetch(debugInfo);
     const env = input.env || {}; const dateStr = input.date || '2026-10-03'; const faqSourceItems = input.items || [];
     const dailyShopContext = shopContext; const outputOfCall3 = ''; const options = {dryRun:true};
     ${scheduled.slice(start, end)}
     return {markdown:dailySummaryMarkdownContent, debug:debugInfo};
   })`, {
+    countedShopFetch,
     console: {warn() {}}, buildStandaloneDailyFaqPromptInput, normalizeStandaloneDailyFaqSection,
     insertStandaloneDailyFaq, withDailyFaqDeadline, getStandaloneDailyFaqSystemPrompt, finalizeDailyShopFaq, ensureDailyFaqProductLinks,
     removeMarkdownCodeBlock: (text) => text, loadRecentDailyFaqs: async () => [], loadDailyFaqSceneContext: async () => context,

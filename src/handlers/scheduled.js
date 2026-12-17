@@ -130,6 +130,7 @@ import {
 import { ensureDailyMediaCoverage, repairDailyMediaReferences } from '../dailyMediaCoverage.js';
 import { archiveDailyTelegramImages, extractTelegramDailyImageCandidate } from '../dailyTelegramImageArchive.js';
 import { enrichDailySourceMedia } from '../dailySourceMedia.js';
+import { countedShopFetch, dailyMediaBudget, pendingDaily, savePendingDaily } from '../dailyPublicationGuard.js';
 import { reviewDailyDraft, scopeDailyClaims } from '../dailyDraftEvidence.js';
 import { extractNumberedDailyItems } from '../dailyMarkdownItems.js';
 import {
@@ -1500,7 +1501,9 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         10
     ) || null;
     const faqSourceItems = [...selectedContentItems, ...(options.dailyFunContentItems || [])];
-    const dailyShopContext = await loadDailyShopContext(faqSourceItems);
+    debugInfo.dailyGenerationPasses = (debugInfo.dailyGenerationPasses || 0) + 1;
+    const fetchImpl = countedShopFetch(debugInfo);
+    const dailyShopContext = await loadDailyShopContext(faqSourceItems, { fetchImpl });
     debugInfo.dailyShopCatalogVerified = Boolean(dailyShopContext.catalogUrl);
     debugInfo.dailyShopRelevantTopics = dailyShopContext.topics;
     debugInfo.dailyShopCandidateTopics = dailyShopContext.candidateTopics;
@@ -1752,7 +1755,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
             const faqStarted = Date.now();
             const faqDeadline = faqStarted + 30000;
             const recentFaqs = canCheckFaqHistory
-                ? await withDailyFaqDeadline(() => loadRecentDailyFaqs(env.DATA_KV, dateStr, { env }), 8000) : [];
+                ? await withDailyFaqDeadline(() => loadRecentDailyFaqs(env.DATA_KV, dateStr, { env, fetchImpl }), 8000) : [];
             if (canCheckFaqHistory) {
                 debugInfo.dailyFaqHistoryVerified = recentFaqs !== null;
                 debugInfo.dailyFaqHistoryStatus = recentFaqs === null ? 'unavailable' : 'verified';
@@ -1762,7 +1765,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
             // Leave room for both the batch history fallback and the second round of SKU checks.
             const sceneContext = await withDailyFaqDeadline(() =>
                 loadDailyFaqSceneContext(dailySummaryMarkdownContent, faqSourceItems, faqProductContext, {
-                    verifyDelivery: true, timeoutMs: 1800,
+                    verifyDelivery: true, timeoutMs: 1800, fetchImpl,
                 }), Math.max(1, faqStarted + 20000 - Date.now()));
             faqProductContext = sceneContext;
             debugInfo.dailyFaqSceneTopic = sceneContext.scene?.topic || '';
@@ -1816,7 +1819,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         }
         try {
             const linkedFaq = await withDailyFaqDeadline(
-                () => ensureDailyFaqProductLinks(dailySummaryMarkdownContent, faqProductContext), 4000
+                () => ensureDailyFaqProductLinks(dailySummaryMarkdownContent, faqProductContext, { fetchImpl }), 4000
             );
             const linkedValidation = validateGeneratedDaily(outputOfCall3, linkedFaq.markdown);
             if (linkedValidation.ok) {
@@ -2609,7 +2612,7 @@ async function generateAccountOpportunityMarkdown(
     };
 }
 
-async function commitDailyOutputs(env, dateStr, dailySummaryMarkdownContent) {
+async function commitDailyOutputs(env, dateStr, dailySummaryMarkdownContent, resuming = false) {
     const yearMonth = getYearMonth(dateStr);
     const dailyFilePath = `daily/${dateStr}.md`;
     const dailyPagePath = `content/cn/${yearMonth}/${dateStr}.md`;
@@ -2621,23 +2624,20 @@ async function commitDailyOutputs(env, dateStr, dailySummaryMarkdownContent) {
         title: dailyPageTitle,
     });
 
-    const existingDailySha = await getGitHubFileSha(env, dailyFilePath);
-    await createOrUpdateGitHubFile(
-        env,
-        dailyFilePath,
-        dailySummaryMarkdownContent,
-        `${existingDailySha ? 'Update' : 'Create'} daily summary for ${dateStr} (Scheduled)`,
-        existingDailySha
-    );
-
-    const existingDailyPageSha = await getGitHubFileSha(env, dailyPagePath);
-    await createOrUpdateGitHubFile(
-        env,
-        dailyPagePath,
-        dailyPageContent,
-        `${existingDailyPageSha ? 'Update' : 'Create'} daily page for ${dateStr} (Scheduled)`,
-        existingDailyPageSha
-    );
+    for (const [path, content, kind] of [
+        [dailyFilePath, dailySummaryMarkdownContent, 'summary'],
+        [dailyPagePath, dailyPageContent, 'page'],
+    ]) {
+        const sha = await getGitHubFileSha(env, path);
+        if (resuming && sha) {
+            if (await getGitHubFileContent(env, path) !== content) {
+                throw new Error(`Pending daily conflicts with existing ${path}; refusing to overwrite`);
+            }
+            continue;
+        }
+        await createOrUpdateGitHubFile(env, path, content,
+            `${sha ? 'Update' : 'Create'} daily ${kind} for ${dateStr} (Scheduled)`, sha);
+    }
 
     const monthDirectoryIndexContent = buildMonthDirectoryIndex(yearMonth, { sidebarOpen: true });
     const existingMonthIndexSha = await getGitHubFileSha(env, monthDirectoryIndexPath);
@@ -2649,17 +2649,11 @@ async function commitDailyOutputs(env, dateStr, dailySummaryMarkdownContent) {
         existingMonthIndexSha
     );
 
-    let existingHomeContent = '';
-    try {
-        existingHomeContent = await getGitHubFileContent(env, homePath);
-    } catch (error) {
-        console.warn(`[Scheduled][Daily] Home page not found, will create a new one.`);
-    }
-
+    const existingHomeSha = await getGitHubFileSha(env, homePath);
+    const existingHomeContent = existingHomeSha ? await getGitHubFileContent(env, homePath) : '';
     const homeContent = updateHomeIndexContent(existingHomeContent, dailySummaryMarkdownContent, dateStr, {
         title: dailyHomeTitle,
     });
-    const existingHomeSha = await getGitHubFileSha(env, homePath);
     await createOrUpdateGitHubFile(
         env,
         homePath,
@@ -2872,6 +2866,14 @@ async function handleScheduledDailyBackup(event, env, ctx, specifiedDate = null,
         return buildSkippedScheduledResult(dateStr, 'daily-backup', 'daily-output-healthy', health);
     }
 
+    if (event?.cron && !options.dryRun && env.DATA_KV) {
+        const draft = await pendingDaily(env, dateStr);
+        if (draft) {
+            const debugInfo = { ...buildBaseDebugInfo(dateStr, 'daily'), dailyResumed: true,
+                dailyGenerated: true, dailyValidationPassed: true };
+            return publishValidatedDaily(env, dateStr, draft.markdown, debugInfo, options, true);
+        }
+    }
     return handleScheduledDaily(event, env, ctx, dateStr, options);
 }
 
@@ -3157,8 +3159,10 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         return debugInfo;
     }
 
+    debugInfo.dailyMediaBudget = dailyMediaBudget(debugInfo, Boolean(event?.cron && specifiedDate));
     try {
-        const media = await enrichDailySourceMedia(dailySummaryMarkdownContent, allUnifiedData, env);
+        const media = await enrichDailySourceMedia(dailySummaryMarkdownContent, allUnifiedData, env,
+            { maxRequests: debugInfo.dailyMediaBudget });
         dailySummaryMarkdownContent = media.markdown;
         debugInfo.dailySourceMediaInserted = media.insertedCount;
         debugInfo.dailySourceMediaRequests = media.requestCount;
@@ -3167,12 +3171,13 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         console.warn(`[Scheduled][Daily] Optional source media skipped: ${error.message}`);
     }
 
-    const checkFinal = pageMarkdown => validateDailyPublication({
-        summaryText: outputOfCall3, pageMarkdown, minimumTopItems, hardMinimumTopItems,
+    const finalRules = {
+        minimumTopItems, hardMinimumTopItems,
         minimumOpenSourceItems, minimumSocialItems, minimumResearchItems, minimumIndustryItems,
         minimumTopicSections, allowedTopGithubProjectUrls: publicationAllowedTopGithubProjectUrls,
         enforceTopGithubProjectAllowlist: true,
-    });
+    };
+    const checkFinal = pageMarkdown => validateDailyPublication({ ...finalRules, summaryText: outputOfCall3, pageMarkdown });
     try {
         const withNote = withOpenAiNote(dailySummaryMarkdownContent, openAiUpdates, replayItems, checkFinal);
         debugInfo.dailyOpenAiNoteInserted = withNote !== dailySummaryMarkdownContent;
@@ -3199,10 +3204,12 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     await reportScheduledProgress(options, 'daily', 'publishing', 88);
     let publicationMarkdown = dailySummaryMarkdownContent;
     try {
+        // An archive can issue two existence checks, an image GET and a PUT.
+        const remaining = debugInfo.dailyMediaBudget - (debugInfo.dailySourceMediaRequests ?? debugInfo.dailyMediaBudget);
         const archived = await archiveDailyTelegramImages(
             publicationMarkdown,
             [...telegramImageCandidates, ...Object.values(allUnifiedData || {}).flat().map(extractTelegramDailyImageCandidate).filter(Boolean)],
-            dateStr, env
+            dateStr, env, { maxImages: Math.floor(remaining / 4) }
         );
         debugInfo.telegramImagesArchived = archived.archivedCount;
         if (archived.archivedCount > 0) {
@@ -3214,9 +3221,18 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         console.warn(`[Scheduled][Daily] Telegram image archive skipped: ${error.message}`);
     }
     publicationMarkdown = normalizeDailyPagesMarkdown(publicationMarkdown);
-    await commitDailyOutputs(env, dateStr, publicationMarkdown);
-    // The cron backup passes a resolved date, not a manual date override.
-    if (!specifiedDate || event?.cron) {
+    return publishValidatedDaily(env, dateStr, publicationMarkdown, debugInfo, options,
+        !specifiedDate || Boolean(event?.cron), event?.cron ? { ...finalRules, summaryText: outputOfCall3 } : null);
+}
+
+async function publishValidatedDaily(env, dateStr, publicationMarkdown, debugInfo, options, notify, rules) {
+    try {
+        await commitDailyOutputs(env, dateStr, publicationMarkdown, debugInfo.dailyResumed);
+    } catch (error) {
+        if (rules && env.DATA_KV) await savePendingDaily(env, dateStr, publicationMarkdown, rules);
+        throw error;
+    }
+    if (notify) {
         debugInfo.dailyPagesNotification = await notifyDailyPages(env, dateStr);
         if (!debugInfo.dailyPagesNotification.sent) {
             console.warn('[Scheduled][Daily] Pages notification unavailable; the Pages schedule remains the fallback.');

@@ -105,7 +105,7 @@ export async function archiveDailyTelegramImages(markdown, candidates, dateStr, 
   const targets = [];
 
   for (const match of content.matchAll(blockPattern)) {
-    if (targets.length >= MAX_IMAGES_PER_DAILY) break;
+    if (targets.length >= Math.min(MAX_IMAGES_PER_DAILY, dependencies.maxImages ?? MAX_IMAGES_PER_DAILY)) break;
     const section = content.slice(0, match.index).match(/^##\s+[^\r\n]+$/gm)?.at(-1) || "";
     if (/(?:相关问题|FAQ)/i.test(section) || countUsableDailyMedia(match[0]) > 0) continue;
     const candidate = extractDailyMarkdownLinks(match[0])
