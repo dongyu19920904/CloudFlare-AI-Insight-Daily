@@ -206,6 +206,7 @@ export function buildStandaloneDailyFaqPromptInput(dateStr, markdown, selectedIt
         `日期：${dateStr}。只重写日报末尾的一个“相关问题”，不重写新闻正文。`,
         `每天按当天新闻换具体问题，不只是换标题。最近已发布的问题（只用于避重，不作事实来源）：\n${(context.recentFaqs || []).map((item) => `${item.date}：${item.question}`).join('\n') || '暂无记录'}\n避开同一工具已经写过的问题场景。示范只学语言，不要每天都套“会员加 Skill”。`,
         `今天已经发布的线索：\n${scene.sourceText.slice(0, 900)}`,
+        ...(scene.official?.steps ? [`同一篇官方原文的操作说明：${scene.official.steps}\n用一句中文说清在哪点、怎么用，不要只说等待推送，不从操作说明推断会员权益。`] : []),
         `采用 B 场景型写法，只输出 \`## **❓ 相关问题**\`、一个含“${scene.topic}”的简短 \`###\` 问句和一个自然段。正文目标 80-110 个可见字符，英文逐字母计，商品名和链接文字也计入，最多 3 句。第一句加粗，15 字左右；第二句只说一个事实、放新闻链接；第三句只说哪类人看哪个交付，写完就停。不追加解释，不写文件名、命令、安装步骤或配置教程。`,
         `原新闻链接必须自然出现一次：${scene.sourceUrl}。链接文字用 8-16 字的短语，如“OpenAI 的原型实验”，不照搬整条新闻标题；只借一个细节说明用途，不把整条新闻重讲一遍。`,
         scene.product

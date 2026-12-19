@@ -246,6 +246,10 @@ async function loadFaqReference(url, fetchImpl, timeoutMs) {
     const body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ||
       html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || html;
     const text = readableText(body.replace(/<(nav|header|footer|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, ''));
+    if (url.startsWith('https://openai.com/index/')) {
+      const steps = text.match(/(?:^|[.!?]\s+)(To (?:use|start|try|enable|access|open) [^.!?]{5,240}\bChatGPT\b[^.!?]{0,240}\.)/i)?.[1];
+      return { url, text: text.slice(0, 2500), steps: steps?.length <= 320 ? steps : '' };
+    }
     const start = Math.max(0, text.search(/Troubleshooting login issues|General Troubleshooting Steps|With Pro and Max plans|What is ChatGPT Plus\?|What is Claude Code\?|Choose your plan|Codex Pricing|ChatGPT Work and Codex are included|ChatGPT Plus includes Codex/i));
     return { url, text: text.slice(start, start + 2500) };
   } catch {
@@ -266,9 +270,20 @@ function positiveUseText(text) {
     .replace(/\bAntigravity\s+(?:is\s+)?(?:not\s+(?:used|required|supported|available|included)|excluded|unavailable)\b/gi, '');
 }
 
+// A launch can cover the consumer app and the developer API in one sentence.
+// Narrow only an explicit parallel release, never a story about API access alone.
+function faqDeliveryText(visible, topic, question) {
+  if (!/^(ChatGPT|Gemini|Claude)$/.test(topic) || /\bAPI\b|接口|中转|密钥|开发者|SDK/i.test(question)) return visible;
+  const api = '(?:the\\s+)?(?:(?:OpenAI|Anthropic|Google|ChatGPT|Claude|Gemini)\\s*)?API\\b';
+  const both = '[ \\t]*(?:\\band\\b|和|与|及|、)[ \\t]*';
+  return visible
+    .replace(new RegExp('(' + topic + ')' + both + api, 'gi'), '$1')
+    .replace(new RegExp(api + both + '(' + topic + ')', 'gi'), '$1');
+}
+
 function eligibleProduct(topic, name, sourceText) {
   sourceText = positiveUseText(sourceText);
-  if (!matchesProductTopic(topic, name) || /激活|换号|Free|接码|邀请|镜像/i.test(name)) return false;
+  if (!matchesProductTopic(topic, name) || /激活|换号|Free|接码|邀请|镜像|\bKYC\b|身份认证|补差价/i.test(name)) return false;
   const edition = sourceText.match(/\b(?:Enterprise|Business|Team)\b|企业(?:版|套餐)|团队(?:版|套餐)/i)?.[0];
   if (edition && !new RegExp(edition, 'i').test(name)) return false;
   const apiUse = !/antigravity|反重力/i.test(sourceText) && /\bAPI\b|中转|接口|密钥|Coding\s*Plan/i.test(sourceText);
@@ -382,9 +397,11 @@ function hasAvailableShopOffer(html, url) {
 }
 
 async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl, timeoutMs, selection, { accountRecovery, miniMaxComparison } = {}) {
+  let slug;
   const skip = reason => {
     const issues = selection.offerIssues ??= {};
     issues[reason] = (issues[reason] || 0) + 1;
+    if (slug) (selection.rejectedOffers ??= []).push({ slug, reason });
     return null;
   };
   // One extra GET across the entire FAQ, never retry a negative stock or identity check.
@@ -399,11 +416,15 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
     }
   };
   try {
+    slug = new URL(product.url).pathname.split('/').pop();
     const html = await read(product.url);
     const name = readableText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
-    if (extractCanonical(html) !== product.url || !eligibleProduct(topic, name, sourceText) ||
-        (/半价/.test(name) && !/半价资格/.test(readableText(html)))) return skip('page-mismatch');
-    const slug = new URL(product.url).pathname.split('/').pop();
+    const canonical = extractCanonical(html);
+    if (!canonical) return skip(name ? 'page-no-canonical' : 'page-no-identity');
+    if (!name) return skip('page-no-title');
+    if (canonical !== product.url) return skip('page-canonical-mismatch');
+    if (!eligibleProduct(topic, name, sourceText)) return skip('page-ineligible');
+    if (/半价/.test(name) && !/半价资格/.test(readableText(html))) return skip('page-discount-terms');
     stage = 'sku';
     const detail = JSON.parse(await read(new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href)).data;
     if (detail?.slug !== slug || readableText(detail.title?.['zh-CN']) !== name) return skip('sku-mismatch');
@@ -928,7 +949,7 @@ function sceneFallback(scene, originalFaq) {
     : /图片|绘图|图表|image|diagram/i.test(sourceText) ? '做图' : /语音|听写|voice/i.test(sourceText) ? '处理语音' : '试这项更新';
   const requirement = relay ? '要用 API 接入，可对照' + link + '的模型列表；中转不是官网会员。'
     : /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' + link + '。'
-    : /续费|充值/.test(product.name) ? '原账号能用、会员快到期，再看' + link + '的续费说明。'
+    : /续费|充值/.test(product.name) ? '想继续用原账号，等会员到期再看' + link + '。'
     : '本来就需要单独一个账号，再看' + link + '的交付说明。';
   if (scene.tier && !relay) {
     return header + '### ' + topic + ' 的新功能，先看套餐还是直接续费？\n\n' +
@@ -1128,7 +1149,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
         return [{ topic: topic.name, sourceUrl, sourceText: text, sourceKeys: evidence.keys, faqMatch, tier: verifyDelivery ? tier : '',
           rolloutPlan,
           useText: rolloutPlan ? title : accountRecovery ? 'Gemini 续费' : miniMaxComparison ? 'MiniMax 编程工作流 API' :
-            verifyDelivery ? visible + (faqMatch && /续费|到期|充值/.test(faqQuestion) ? ' 续费' : '') :
+            verifyDelivery ? faqDeliveryText(visible, topic.name, faqMatch ? faqQuestion : '') +
+              (faqMatch && /续费|到期|充值/.test(faqQuestion) ? ' 续费' : '') :
             faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
           accountRecovery, miniMaxModel, miniMaxComparison,
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
@@ -1168,6 +1190,10 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const sourceUrl = new URL(scene.sourceUrl);
     const useText = scene.useText;
     const repository = sourceUrl.pathname.split('/').filter(Boolean);
+    // Reuse the existing reference request for the cited release, not a generic plan page.
+    const release = verifyDelivery && scene.topic === 'ChatGPT' && scene.faqMatch && !scene.dictation &&
+      /^https:\/\/openai\.com\/index\/[a-z0-9-]+\/?$/.test(scene.sourceUrl) &&
+      !/登录|登入|OAuth|Apple\s*ID|sign.?in|中转|\bAPI\b/i.test(useText);
     // A repository can document its integration, not the ChatGPT plan that runs Codex.
     const officialUrl = scene.accountRecovery ? GOOGLE_ACCOUNT_HELP : scene.dictation ? DICTATION_HELP : scene.flow ? FLOW_CREDITS_HELP
       : needsCodexPlanEvidence(rule, product) ? FAQ_OFFICIAL_PAGES.Codex
@@ -1175,6 +1201,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       ? 'https://raw.githubusercontent.com/' + repository.map(encodeURIComponent).join('/') + '/HEAD/README.md'
       : scene.topic === 'ChatGPT' && /登录|登入|OAuth|Apple\s*ID|sign.?in/i.test(scene.sourceText)
       ? 'https://help.openai.com/en/articles/7426629-why-cant-i-log-in-to-chatgpt'
+      : release ? scene.sourceUrl.replace(/\/?$/, '/')
       : scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(useText))
       ? 'https://antigravity.google/pricing' : FAQ_OFFICIAL_PAGES[scene.topic];
     if (!references.has(officialUrl)) references.set(officialUrl, loadFaqReference(officialUrl, fetchImpl, timeoutMs));

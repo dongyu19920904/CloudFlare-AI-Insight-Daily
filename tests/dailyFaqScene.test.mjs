@@ -602,6 +602,65 @@ test('a model guess, company name or different product cannot establish eligibil
   assert.match(relay.markdown, /中转不是官网会员/);
 });
 
+test('Dec 19: an app question about a joint API launch selects an unused native renewal even if writing times out', async () => {
+  const url = 'https://openai.com/index/introducing-gpt-live-1-2';
+  const summary = 'GPT-Live-1.2 brings full-duplex video to ChatGPT and the OpenAI API. It can see what you share while listening and responding to you in real time.';
+  const items = ['News Title: Introducing GPT-Live-1.2 with full-duplex video\nUrl: ' + url + '\nContent Summary: ' + summary,
+    'News Title: Claude 科研项目\nUrl: https://example.org/lab\nContent Summary: Claude 研究项目。'];
+  const body = '## 今日焦点 TOP 10\n\n### 4. 视频对话\n\n[视频发布](' + url + ')\n\n[研究项目](https://example.org/lab)\n\n';
+  const draft = body + '## **❓ 相关问题**\n\n### ChatGPT 的实时视频对话要怎么用上？\n\n**先确认账号。** [官方发布](' + url + ')。';
+  const products = ['ChatGPT Plus 成品号','ChatGPT Plus 充值续费','Claude KYC｜韩国认证','ChatGPT Plus 会员升级补差价']
+    .map((name, i) => ({ name, url: nov22Catalog + '/dec19-' + i }));
+  const renewal = products[1];
+  const shop = { catalogVerified:true, catalogUrl:nov22Catalog, products, productUrls:products.map(p => p.url),
+    sourceText:items.join('\n'), sourceItems:items, topics:['ChatGPT','Claude'] };
+  const steps = 'To use live video in ChatGPT, start a voice conversation and click the video icon in the top right corner.';
+  const run = async (shell, recent = [0]) => {
+    const calls = [];
+    const fetchImpl = async u => {
+      calls.push(u);
+      if (u.includes('/public/products?')) return Response.json({data:[]});
+      if (u === url + '/') return new Response('<main><p>' + steps + '</p></main>');
+      if (u === renewal.url) return shell ? new Response('<div id="app"></div>') : stockPage(u, renewal.name);
+      if (u === renewal.url.replace('/products/', '/api/v1/public/products/')) return detailPage(renewal.url, renewal.name);
+      return new Response(null, {status:404});
+    };
+    let prompt;
+    const result = await runOptional({
+      loadRecentDailyFaqs: async () => recent.map(i => ({productUrls:[products[i].url]})),
+      loadDailyFaqSceneContext: (md, inputs, ctx, opts) => loadDailyFaqSceneContext(md, inputs, ctx, {...opts,fetchImpl}),
+      buildStandaloneDailyFaqPromptInput: (...args) => (prompt = buildStandaloneDailyFaqPromptInput(...args)),
+      generateContentWithTransportFallback: async () => { throw new Error('timeout'); },
+    })(draft, shop, {items, date:'2026-12-19'});
+    assert.ok(result.markdown.startsWith(body));
+    assert.ok(!calls.some(u => /dec19-[023]$/.test(u)));
+    return { ...result, prompt, calls };
+  };
+  const ok = await run(false);
+  assert.ok(ok.prompt.prompt.includes(steps));
+  assert.deepEqual(ok.debug.dailyFaqProductLinks.map(p => p.url), [renewal.url]);
+  assert.equal(ok.markdown.split(renewal.url).length, 2);
+  assert.equal(ok.calls.filter(u => u.startsWith('https://openai.com/')).length, 1);
+  const empty = await run(true);
+  assert.equal(empty.debug.dailyFaqSelection.offerIssues['page-no-identity'], 1);
+  assert.deepEqual(empty.debug.dailyFaqSelection.rejectedOffers, [{slug:'dec19-1',reason:'page-no-identity'}]);
+  assert.doesNotMatch(empty.markdown, /aivora\.cn/);
+  assert.doesNotMatch((await run(false,[0,1])).markdown, /aivora\.cn/);
+});
+
+test('unseen joint launches distinguish the app, an API question and a plan restriction', async () => {
+  for (const summary of ['Feature comes to ChatGPT and the OpenAI API.', '新功能支持 ChatGPT 和 OpenAI API。', '新功能同步上线 OpenAI API 与 ChatGPT。']) {
+    assert.match((await replayFeature({summary})).links[0].url, /feature-0$/);
+    assert.match((await replayFeature({summary,question:'ChatGPT API 怎么接入？'})).links[0].url, /feature-2$/);
+  }
+  const restricted = await replayFeature({summary:'Available on ChatGPT and the OpenAI API. ChatGPT Pro only.'});
+  assert.match(restricted.links[0].url, /feature-1$/);
+  assert.match((await replayFeature({summary:'Use the ChatGPT API and OpenAI API.'})).links[0].url, /feature-2$/);
+  const offline = await replayFeature({source:'https://openai.com/index/paperplane',summary:'Available in ChatGPT and the OpenAI API.'});
+  assert.match(offline.links[0].url, /feature-0$/);
+  assert.doesNotMatch(offline.markdown, /视频图标|提前解锁|需要购买/);
+});
+
 test('failed featured offers rotate to a different cited story and do not repeat known sold out URLs', async () => {
   const next = await replayFeature({title:'OpenAI 发布 Skydive',question:'ChatGPT 的 Skydive 需要什么账号？',
     extra:['Claude 新增文档预览']});
