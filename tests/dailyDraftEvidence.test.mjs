@@ -12,6 +12,56 @@ const excerpt = news(media, '可灵 Preview', '480p低价样片利于低成本�
 const story = '### 5. 视频模型升级\n\n据 AIBase 整理的[功能说明](' + media + ')，可先看样片。官方同时提示，多步推理稳定性仍在观察中。';
 const plan = (items, reserved = []) => ({ topCandidateItems:items, dedupeReplacementItems:[], allocation:{reserved:{news:reserved}} });
 
+test('restore missing TOP citations from two distinct clues, not the late item positions', () => {
+  const articles = [
+    news('https://example.org/talk', 'Dianne Penn 谈产品开发', '用 Skills 和 Cowork 提前做原型'),
+    news('https://pi.dev/roam', 'Pi Roam 工作区', '目前处于 Alpha 阶段'),
+    'socialMedia Post by a\nUrl: https://example.org/logs\nContent: Commontraces 以 CC0 公开编程会话',
+  ];
+  const raw = top + '### 8. Pi Roam 开始测试\n\n**共同工作。** Pi Roam 处于 Alpha 阶段。\n\n' +
+    '### 9. Commontraces 收集会话\n\n记录按 **CC0** 公开。\n\n' +
+    '### 10. 为什么先做 Skills 再做 Cowork\n\nDianne Penn 在访谈里谈了做原型的经历。';
+  const expected = raw.replace('Pi Roam 处于', '[Pi Roam](https://pi.dev/roam) 处于')
+    .replace('**CC0**', '**[CC0](https://example.org/logs)**').replace('Dianne Penn', '[Dianne Penn](https://example.org/talk)');
+  assert.equal(reviewDailyDraft(raw, plan(articles)), expected);
+  assert.equal(reviewDailyDraft(expected, plan(articles)), expected);
+  const single = raw.split('### 9.')[0];
+  for (const draft of [single.replace('Alpha', 'Beta'), single.replace('Alpha', '![Alpha](https://img.test/x)'),
+    single + '## 社媒精选\n\n[同一篇](https://pi.dev/roam?utm_source=a)',
+    single.replace('Alpha', 'Alpha https://other.test/x')]) {
+    assert.equal(reviewDailyDraft(draft, plan(articles)), draft);
+  }
+  assert.equal(reviewDailyDraft(single, plan([...articles, articles[1].replace('pi.dev', 'other.test')])), single);
+  assert.equal(reviewDailyDraft(single, plan([], articles)), single);
+});
+
+test('match independent Chinese evidence, not the brand, image caption, an overlapping phrase or a generic title', () => {
+  const source = news(media, '暗物质探测器', '利用 Claude 开发开源轴子多物理有限元代码包');
+  const headline = top + '### 7. Claude 帮物理学家画出暗物质探测器\n\n';
+  const image = '![开源轴子多物理](https://img.test/example.jpg)\n\n';
+  const body = '研究人员写出**开源轴子多物理**代码。';
+  const raw = headline + image + body;
+  assert.equal(reviewDailyDraft(raw, plan([source])), headline + image +
+    body.replace('开源轴子多物理', '[开源轴子多物理](' + media + ')'));
+  for (const draft of [headline + image + 'Claude 参与设计。', headline + '可以模拟暗物质探测器。',
+    top + '### 7. Claude 更新\n\n' + body]) {
+    assert.equal(reviewDailyDraft(draft, plan([source])), draft);
+  }
+});
+
+test('keep the body link for each reserved repo when a repeated title link exceeds the section budget', () => {
+  const repos = ['a', 'b', 'c'].map(name => 'https://github.com/org/' + name);
+  const input = plan([]);
+  input.allocation.reserved.project = repos.map(url => 'Project Name: project\nUrl: ' + url);
+  const clean = '## **⌘ 开源 TOP 项目**\n\n' + repos.map(url =>
+    '### ' + url.slice(19) + '：项目\n\n[代码](' + url + ')\n\n![图](https://img.test/demo)\n\n').join('') +
+    '## 相关问题\n\n[另一个产品](https://other.test/)';
+  const noisy = clean.replace('org/a', '[org/a](' + repos[0] + ')');
+  assert.equal(reviewDailyDraft(noisy, input), clean);
+  assert.equal(reviewDailyDraft(clean, input), clean);
+  assert.equal(reviewDailyDraft(noisy, plan([])), noisy);
+});
+
 test('break long independent explanations after, never inside, the citation', () => {
   const link = '[某模型已向个人订阅用户分批开放](https://x.test/update?lang=cn)';
   const item = top + '### 2. 更新\n\n**新入口。** 团队在官方更新日志中宣布，' + link +

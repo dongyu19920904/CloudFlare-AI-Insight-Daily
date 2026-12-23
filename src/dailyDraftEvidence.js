@@ -1,6 +1,7 @@
 import { dailyInlineLinkRanges, extractDailyMarkdownLinks, extractNumberedDailyItems } from './dailyMarkdownItems.js';
 import { dailyMediaSourceKey as key } from './dailySourceMedia.js';
 import { analyzeDailyReadability } from './dailyWritingQuality.js';
+import { DAILY_OPEN_SOURCE_TARGET } from './dailyContentRules.js';
 
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
@@ -143,18 +144,80 @@ function releaseExcerpt(item, news) {
     url + ')。项目支持 **' + names[0] + '**、' + names.slice(1).join('、') + ' 等 **' + quantity + '** ' + unit + '。' + quote };
 }
 
+function citationClues(text) {
+  const terms = text.match(/\b[A-Za-z][\w.-]*(?: [A-Z][\w-]+)*\b/gu) || [];
+  for (const match of text.matchAll(/(?=(\p{Script=Han}{5}))/gu)) terms.push(match[1]);
+  return [...new Set(terms)].filter(term => term.length >= 3 &&
+    !/^(?:Claude(?: Code)?|ChatGPT(?: Plus)?|OpenAI|Google|Gemini|Anthropic|Agent|API|LLM|GPT|GitHub|Windows|Python)$/i.test(term));
+}
+
+// Only use the actual TOP pool. A replacement may have changed the order, and
+// media URLs, alt text and prompt instructions are not citation evidence.
+function restoreTopCitations(section, pool, used) {
+  const missing = extractNumberedDailyItems(section).filter(story => !story.url);
+  if (!missing.length) return section;
+  const candidates = pool.map(item => ({
+    url: sourceUrl(item),
+    text: [...item.matchAll(/^(?:News Title|Title|Content Summary|Content):[ \t]*(.+)$/gim)]
+      .map(match => match[1]).join('\n').replace(/https?:\/\/\S+/g, ''),
+  }));
+  for (const story of missing) {
+    const lines = story.body.split('\n');
+    const prose = lines.filter(s => !/^\s*(?:!\[|<video|<img)/i.test(s)).join('\n');
+    if (/https?:|[\[\]<>]/i.test(story.title + prose)) continue;
+    const titles = citationClues(story.title).filter(term => term.length >= 5);
+    const clues = citationClues(prose);
+    const terms = clues.filter(term => !story.title.includes(term));
+    const matches = candidates.filter(({ text }) =>
+      titles.some(term => text.includes(term)) && terms.some(term => text.includes(term)));
+    if (matches.length !== 1) continue;
+    const { url, text } = matches[0];
+    if (!url || !key(url) || used.has(key(url))) continue;
+    // Link a whole phrase, never a substring of an image caption or a URL.
+    const phrases = prose.match(/[A-Za-z][\w.-]*(?: [A-Z][\w-]+)*|[\p{Script=Han}]+/gu) || [];
+    const anchor = phrases.filter(p => p.length <= 16 && clues.some(term => p.includes(term) && text.includes(term)))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!anchor) continue;
+    const index = lines.findIndex(line => line.includes(anchor) && !/^\s*(?:!\[|<video|<img)/i.test(line));
+    lines[index] = lines[index].replace(anchor, () => '[' + anchor + '](' + url + ')');
+    section = section.replace(story.block, () => story.block.slice(0, -story.body.length) + lines.join('\n'));
+    used.add(key(url));
+  }
+  return section;
+}
+
+function collapseRepeatedRepoLinks(section, projects = []) {
+  if (!projects.length || extractDailyMarkdownLinks(section).length <= DAILY_OPEN_SOURCE_TARGET) return section;
+  const reserved = new Set(projects.map(item => key(sourceUrl(item))).filter(Boolean));
+  return section.split(/(?=^### )/m).map(block => {
+    if (!block.startsWith('### ')) return block;
+    const seen = new Set();
+    for (const link of dailyInlineLinkRanges(block).reverse()) {
+      const id = key(link.url);
+      if (link.image || !reserved.has(id)) continue;
+      if (seen.has(id)) block = block.slice(0, link.start) + link.title + block.slice(link.end);
+      seen.add(id);
+    }
+    return block;
+  }).join('');
+}
+
 export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacementItems, socialSectionItems = [], allocation }, news = []) {
   const pool = [...topCandidateItems, ...dedupeReplacementItems];
   const reserved = allocation.reserved.news;
   // A draft may cite a social candidate in TOP. Check that citation without promoting it into the TOP pool.
   const sources = new Map([...socialSectionItems, ...pool, ...reserved].map(item => [key(sourceUrl(item)), item]));
   const used = new Set(extractDailyMarkdownLinks(markdown).map(link => key(link.url)));
-  const sections = markdown.split(/(?=^##[ \t])/m);
+  const sections = markdown.split(/(?=^##[ \t])/m).map(section => {
+    if (/^##[^\n]*今日焦点/.test(section)) return restoreTopCitations(section, pool, used);
+    if (/^##[^\n]*开源\s*TOP\s*项目/.test(section)) return collapseRepeatedRepoLinks(section, allocation.reserved.project);
+    return section;
+  });
   const dedicated = sections.filter(s => /^##[^\n]*(?:产品与功能更新|行业变化与个人影响|行业展望与社会影响)/.test(s));
   const owned = new Set(dedicated.flatMap(s => extractDailyMarkdownLinks(s).map(link => key(link.url))));
   const focus = sections.find(s => /^##[^\n]*今日焦点/.test(s));
   const social = sections.find(s => /^##[^\n]*社媒精选/.test(s))?.split(/^### /m).slice(1) || [];
-  let output = markdown;
+  let output = sections.join('');
   for (const block of social) {
     const fixed = reviewSocialClaim(block, sources);
     if (fixed !== block) output = output.replace('### ' + block, () => '### ' + fixed);
