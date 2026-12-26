@@ -107,3 +107,14 @@ test("general opportunity publication keeps the strong evidence gate", () => {
   assert.match(finalAssessment, /minimumCandidateScore: 1/);
   assert.match(finalAssessment, /allowObservationFallback: false/);
 });
+
+test("opportunity checks, readbacks and validation all use the data branch", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ensure-daily-opportunity.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^      FRONTEND_DATA_REF: main$/m);
+  const reads = [...workflow.matchAll(/^ +(?:PAGE|HOME)_URL="([^"]+)"/gm)].map(match => match[1]);
+  assert.equal(reads.length, 6);
+  for (const url of reads) assert.ok(url.endsWith(".md?ref=${FRONTEND_DATA_REF}"));
+  for (const code of ["STATUS_CODE", "HOME_STATUS_CODE"]) {
+    assert.ok(workflow.includes('if [ "$' + code + '" != "200" ] && [ "$' + code + '" != "404" ]; then'));
+  }
+});
