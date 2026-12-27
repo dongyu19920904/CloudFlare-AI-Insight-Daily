@@ -1,5 +1,6 @@
 // src/index.js
 import { withWorkerConfigDefaults } from './workerConfig.js';
+import { prefetchCloudKnowledge } from './cloudKnowledge.js';
 import { handleModelConnectionProbe } from './modelConnectionProbe.js';
 import { handleWriteData } from './handlers/writeData.js';
 import { handleGetContent } from './handlers/getContent.js';
@@ -171,6 +172,10 @@ async function runScheduledEventWithStatus(event, env, ctx) {
 
     try {
         const debug = await handleScheduled(event, env, ctx, null, 'auto', { reportProgress });
+        // The normal source caches have finished. Never run from a manual, recovery or publishing request.
+        if (mode === 'daily-prefetch' && cron === env.DAILY_PREFETCH_CRON_SCHEDULE && debug) {
+            debug.knowledgePrefetch = await prefetchCloudKnowledge(env.DATA_KV, date);
+        }
         const outcome = inferScheduledOutcome(mode, debug);
         await tryStoreScheduledRunStatus(env.DATA_KV, mode, date, {
             ...baseStatus,

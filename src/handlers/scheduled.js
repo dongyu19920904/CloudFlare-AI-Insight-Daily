@@ -147,6 +147,7 @@ import {
 import { shouldAdoptDailyRepair } from '../dailyRepairPolicy.js';
 import { prefetchDailySourceCategories } from '../dailySourcePrefetch.js';
 import { authorCandidates, fetchDailyAuthors } from '../dailyAuthorFeeds.js';
+import { readDailyKnowledge } from '../dailyKnowledge.js';
 import { withOpenAiNote } from '../dailyOpenAiNote.js';
 import {
     buildStandaloneDailyFunPromptInput,
@@ -2960,6 +2961,7 @@ export async function handleScheduledDailyPrefetch(event, env, ctx, specifiedDat
 }
 
 export async function handleScheduledDaily(event, env, ctx, specifiedDate = null, options = {}) {
+    const dailyStartedAt = Date.now();
     const dateStr = specifiedDate || getISODate();
     setFetchDate(dateStr);
     const debugInfo = buildBaseDebugInfo(dateStr, 'daily');
@@ -3190,6 +3192,11 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         const summary = scoped.match(/^##[^\n]*今日摘要[^\n]*\s+```\s*([\s\S]*?)\s*```/m)?.[1];
         if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
         dailySummaryMarkdownContent = scoped;
+    }
+    if (debugInfo.dailyMediaBudget > debugInfo.dailySourceMediaRequests && dateStr === getISODate()) {
+        const result = await readDailyKnowledge(dailySummaryMarkdownContent, env.DATA_KV, dateStr, dailyStartedAt, checkFinal);
+        debugInfo.dailyKnowledge = { selected: result.selected, skipped: result.skipped };
+        dailySummaryMarkdownContent = result.markdown;
     }
     if (dryRun) {
         await reportScheduledProgress(options, 'daily', 'dry-run-complete', 100);
