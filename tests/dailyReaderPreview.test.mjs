@@ -7,6 +7,27 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('long independent clauses shorten without changing the cited title or image',()=>{
+  const body='[作者为什么选择做这款能代替人类检查表格数据的工具](https://example.org/post)，这类代理会把两个单元格的差异写成一份有原文页码和修改时间的明细给用户查看对照。';
+  const page='## 社媒精选\n### 两张表\n\n'+body+'\n\n!'+body+'\n\n虽然'+body;
+  assert.equal(scopeDailyClaims(page,[]),page.replace('，这类代理','。这类代理'));
+});
+
+test('a separately generated summary cannot invent job titles or dates for the final three verified leads',()=>{
+  const list=['Editor','Creator','Console'].map((app,n)=>'Source: @team\nUrl: https://x.com/team/status/34'+n+
+    '\nContent Summary: All '+app+' users can now deploy their apps straight from their remote agents hosted on Cloud One!\nEvidence Scope: 产品团队原文。');
+  const plan={topCandidateItems:list,dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}};
+  const old='## 今日摘要\n\n\x60\x60\x60\n厂商员工上周推出功能。\n没发表官方声明。\n先看第 7 条。\n\x60\x60\x60\n\n';
+  const top='## 今日焦点 TOP 10\n\n'+[0,1,2].map(i=>'### '+(i+1)+'. 工具\n\n[试试](https://x.com/team/status/34'+i+')。\n\n').join('');
+  const draft=reviewDailyDraft(old+top,plan);
+  const revised=scopeDailyClaims(draft,list);
+  assert.ok(revised.startsWith('## 今日摘要\n\n\x60\x60\x60\nEditor 支持'));
+  assert.deepEqual(revised.split('\x60\x60\x60')[1].trim().split('\n').map(s=>s.split(' ')[0]),['Editor','Creator','Console']);
+  assert.equal(scopeDailyClaims(revised,list),revised);
+  assert.equal(scopeDailyClaims(draft,list.slice(0,2)),draft);
+  assert.equal(scopeDailyClaims(draft.replace('推出功能','[推出功能](https://example.org/s)'),list),draft.replace('推出功能','[推出功能](https://example.org/s)'));
+});
+
 test('judging a sample is not a universal win rate; require the comparison in the same study',()=>{
   const link='https://the-decoder.com/sample/';
   const source='Source: The Decoder\nUrl: '+link+'\nContent Summary: In a Group study, Example lost to human finalists in The New Yorker\'s cartoon caption contest 60 percent of the time. AI fell short on brevity and clarity. When A and B did the judging, though, they often preferred AI-written captions.\nEvidence Scope: 媒体报道。';
