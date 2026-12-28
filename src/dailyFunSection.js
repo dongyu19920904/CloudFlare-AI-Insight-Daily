@@ -51,7 +51,16 @@ export function selectStandaloneDailyFunCandidates(
 ) {
   const links = extractDailyMarkdownLinks(publishedDailyMarkdown);
   const publishedSourceUrls = new Set(links.map(link => normalizeCandidateUrl(link.url)));
-  const publishedAuthors = new Set(links.map(getDailyPublisherKey));
+  // Jike permalinks carry only a post ID. Compare the actual feed bylines;
+  // when either side has no reliable byline keep the old conservative rule.
+  const byline = new Map();
+  for (const item of [...(primaryItems || []), ...(dailyFunContentItems || [])]) {
+    const url = normalizeCandidateUrl(getCandidateUrl(item));
+    if (!url.startsWith("https://okjike.com/originalposts/")) continue;
+    const authors = item?.match?.(/^socialMedia Post by ([^\r\n]+)$/im)?.[1]?.trim();
+    if (authors && !/^(?:unknown|匿名|未知)$/i.test(authors)) byline.set(url, getDailyPublisherKey({url, authors}));
+  }
+  const publishedAuthors = new Set([...publishedSourceUrls].map(url => byline.get(url) || getDailyPublisherKey({url})));
   // Compare the original stories behind published links as well as rewritten headings.
   // A model release and a user's experiment can share a model name, not an event.
   const publishedStories = [...(primaryItems || []), ...(dailyFunContentItems || [])]
@@ -67,7 +76,9 @@ export function selectStandaloneDailyFunCandidates(
     if (
       !candidateUrl || seen.has(candidateUrl) ||
       publishedSourceUrls.has(candidateUrl) ||
-      publishedAuthors.has(getDailyPublisherKey({ url: candidateUrl }))
+      publishedAuthors.has(getDailyPublisherKey({ url: candidateUrl })) ||
+      (byline.has(candidateUrl) ? publishedAuthors.has(byline.get(candidateUrl)) :
+        candidateUrl.startsWith("https://okjike.com/") && [...publishedAuthors].some(k => k.startsWith("okjike.com/")))
     ) continue;
 
     const { title, fingerprint } = storyIdentity(normalized);
@@ -81,6 +92,25 @@ export function selectStandaloneDailyFunCandidates(
   }
 
   return candidates;
+}
+
+// When an author already supplied both the setup and a punchline, quote the
+// contrast instead of asking a second writer to invent a scene or dialogue.
+export function quotedDailyFun(candidates) {
+  for (const item of candidates) {
+    const url = getCandidateUrl(item);
+    if (!/^https:\/\/m\.okjike\.com\/originalPosts\/[a-z0-9]+$/i.test(url)) continue;
+    const author = item.match(/^socialMedia Post by ([\p{L}\d_]{2,26})$/mu)?.[1];
+    const story = item.match(/^Content: (.+)$/m)?.[1] || "";
+    const project = story.match(/制作「([\p{L}\d ._-]{2,28})」/u)?.[1];
+    const contrast = story.match(/(?:^|。)\s*(AI [^，。\n]{2,15}到(?:了)?\s*\d{1,2}\s*分)，但([^。\n]{4,38}像[^。\n]{2,20})。/u);
+    if (!author || !project || !contrast || !/[\u4e00-\u9fff]/.test(project) ||
+        !/^[\p{L}\d ，、]+$/u.test(contrast[0].trim().replace(/^。|。$/g, ""))) continue;
+    return "## **😄 AI趣闻**\n\n### AI 交卷了，先别急着打分\n\n" +
+      author + " 在[「" + project + "」的制作记录](" + url + ")里晒出了自己的评分。" +
+      "“**" + contrast[1] + "**，但" + contrast[2] + "。” 📝";
+  }
+  return "";
 }
 
 export function buildStandaloneDailyFunPromptInput(dateStr, candidateItems = []) {

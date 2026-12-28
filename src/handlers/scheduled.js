@@ -131,7 +131,7 @@ import { ensureDailyMediaCoverage, repairDailyMediaReferences } from '../dailyMe
 import { archiveDailyTelegramImages, extractTelegramDailyImageCandidate } from '../dailyTelegramImageArchive.js';
 import { enrichDailySourceMedia } from '../dailySourceMedia.js';
 import { countedShopFetch, dailyMediaBudget, pendingDaily, savePendingDaily } from '../dailyPublicationGuard.js';
-import { reviewDailyDraft, scopeDailyClaims } from '../dailyDraftEvidence.js';
+import { recoverIndustryOpinion, reviewDailyDraft, scopeDailyClaims } from '../dailyDraftEvidence.js';
 import { extractNumberedDailyItems } from '../dailyMarkdownItems.js';
 import {
     buildDailyGenerationPromptInput,
@@ -154,6 +154,7 @@ import {
     buildStandaloneDailyFunPromptInput,
     insertDailyFunSection,
     normalizeStandaloneDailyFunSection,
+    quotedDailyFun,
     selectStandaloneDailyFunCandidates,
 } from '../dailyFunSection.js';
 
@@ -1673,7 +1674,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         repairedDailySummaryMarkdownContent = removeEmptyDailyTopicSections(repairedDailySummaryMarkdownContent);
         repairedDailySummaryMarkdownContent = removeEmptyDailyFunSection(repairedDailySummaryMarkdownContent);
         repairedDailySummaryMarkdownContent = normalizeDailyOutputPresentation(repairedDailySummaryMarkdownContent);
-        const repairedValidation = validateGeneratedDaily(
+        let repairedValidation = validateGeneratedDaily(
             repairedOutputOfCall3,
             repairedDailySummaryMarkdownContent
         );
@@ -1691,6 +1692,16 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         });
 
         if (adoptRepair) {
+            const restored = recoverIndustryOpinion(repairedDailySummaryMarkdownContent, dailySummaryMarkdownContent, options.authorPosts);
+            if (restored !== repairedDailySummaryMarkdownContent &&
+                sanitizeDuplicateDailySections(restored).replace(/\s+/g, '') === restored.replace(/\s+/g, '')) {
+                const checked = validateGeneratedDaily(repairedOutputOfCall3, restored);
+                if (checked.ok && checked.warnings.length < repairedValidation.warnings.length) {
+                    repairedDailySummaryMarkdownContent = restored;
+                    debugInfo.dailyRecoveredIndustry = true;
+                    repairedValidation = checked;
+                }
+            }
             outputOfCall2 = repairedOutputOfCall2;
             outputOfCall3 = repairedOutputOfCall3;
             dailySummaryMarkdownContent = repairedDailySummaryMarkdownContent;
@@ -1721,12 +1732,13 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         );
         const standaloneDailyFunPrompt = buildStandaloneDailyFunPromptInput(dateStr, standaloneDailyFunCandidates);
 
-        debugInfo.dailyFunSeparateGenerationAttempted = Boolean(standaloneDailyFunPrompt);
+        const quote = quotedDailyFun(standaloneDailyFunCandidates);
+        debugInfo.dailyFunSeparateGenerationAttempted = Boolean(standaloneDailyFunPrompt && !quote);
         debugInfo.dailyFunSeparateCandidateItems = standaloneDailyFunCandidates.length;
 
         if (standaloneDailyFunPrompt) {
             try {
-                let standaloneDailyFunSection = await generateContentWithTransportFallback(
+                let standaloneDailyFunSection = quote || await generateContentWithTransportFallback(
                     env,
                     standaloneDailyFunPrompt,
                     getStandaloneDailyFunSystemPrompt()
@@ -1754,6 +1766,7 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
                         dailySummaryMarkdownContent = markdownWithStandaloneFun;
                         validation = validationWithStandaloneFun;
                         debugInfo.dailyFunSeparateGenerationInserted = true;
+                        if (quote) debugInfo.dailyFunQuotedSource = true;
                     } else {
                         debugInfo.dailyFunSeparateGenerationInserted = false;
                         debugInfo.dailyFunSeparateGenerationRejectedIssues = validationWithStandaloneFun.issues;
@@ -3216,7 +3229,9 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         debugInfo.dailyOpenAiNoteInserted = false;
     }
     const scoped = scopeDailyClaims(dailySummaryMarkdownContent, evidenceItems.flat());
-    if (scoped !== dailySummaryMarkdownContent && checkFinal(scoped).ok) {
+    const scopedCheck = scoped !== dailySummaryMarkdownContent && checkFinal(scoped);
+    if (scopedCheck.ok) {
+        debugInfo.dailyValidationWarnings = scopedCheck.warnings || [];
         const summary = scoped.match(/^##[^\n]*今日摘要[^\n]*\s+```\s*([\s\S]*?)\s*```/m)?.[1];
         if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
         dailySummaryMarkdownContent = scoped;

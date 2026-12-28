@@ -935,8 +935,8 @@ function sceneFallback(scene, originalFaq) {
     const renewal = /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' :
       '如果你每天都用 ' + (/ChatGPT\s+Go\b/i.test(product.name) ? 'Go' : 'Plus') + ' 改稿，快到期时再看';
     return header + '### ChatGPT 选的标题，读者就更想点吗？\n\n' +
-      '**让它写，别只让它当评委。** 看完[人和 AI 的评选对照](' + sourceUrl +
-      ')，不妨换个办法：你和 ChatGPT 各写一个标题，隐去作者，打乱顺序发给三位读者，问他们想点哪句、为什么。' +
+      '**让它写，别只让它当评委。** [人和 AI 的评选对照](' + sourceUrl +
+      ')里，两边的口味不一样。你和 ChatGPT 各写一个标题，隐去作者，打乱顺序发给三位读者。只问两句：想点哪个？为什么？' +
       renewal + link + '。';
   }
   if (scene.miniMaxComparison) {

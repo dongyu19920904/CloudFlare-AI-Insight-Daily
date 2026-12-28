@@ -2,11 +2,59 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groundDailyNewsSources } from '../src/dailyNewsGrounding.js';
 import { normalizeDailyOutputPresentation } from '../src/dailySectionSanitizer.js';
-import { scopeDailyClaims } from '../src/dailyDraftEvidence.js';
+import { recoverIndustryOpinion, scopeDailyClaims } from '../src/dailyDraftEvidence.js';
+import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/dailyFunSection.js';
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
 const now = Date.parse('2026-12-28T08:59:52Z');
+test('different Jike bylines can coexist, but missing identities, reposts and same bylines stay out', () => {
+  const post=(author,id,title,body) => 'socialMedia Post by '+author+'\nTitle: '+title+'\nUrl: https://m.okjike.com/originalPosts/'+id+'\nContent: '+body;
+  const one=post('画家甲','aaaa','画家用画布试色','桌上摆满了各色颜料，三天画完了十张。');
+  const title='用 AI 制作了一个城市漫游小工具';
+  const two=post('程序员乙','bbbb',title,'制作「城市散步」。AI 很快做到了 60 分，但大楼看起来像贴在地上的纸片。');
+  const published='### 画家用画布试色\n\n[配色过程](https://m.okjike.com/originalPosts/aaaa)';
+  const pick=(x,y=one)=>selectStandaloneDailyFunCandidates(published,[x],5,[y]);
+  assert.equal(pick(two).length,1);
+  assert.deepEqual(pick(two.replace('程序员乙','画家甲')),[]);
+  assert.deepEqual(pick(two.replace('程序员乙','Unknown')),[]);
+  assert.deepEqual(pick(two,one.replace('画家甲','Unknown')),[]);
+  assert.deepEqual(pick(two.replace(title,'画家用画布试色')),[]);
+  assert.match(quotedDailyFun(pick(two)),/originalPosts\/bbbb.*贴在地上的纸片/);
+  assert.equal(quotedDailyFun([two.replace('做到了 60 分','分数未知')]),'');
+});
+
+test('repair can restore one attributed opinion from a known independent author only', () => {
+  const url='https://x.com/tester/status/123456';
+  const old='## **行业变化与个人影响**\n\n### 如何管理工具\n\n这是作者[个人判断]('+url+')。\n\n---\n\n## 开源 TOP';
+  const base='## 今日焦点\n\n### 1. 近期发布\n\n## 开源 TOP';
+  const pool=['Url: '+url+'\nContent: Personal opinion'];
+  const fixed=recoverIndustryOpinion(base,old,pool);
+  assert.ok(fixed.includes('如何管理工具'));
+  assert.equal(recoverIndustryOpinion(fixed,old,pool),fixed);
+  assert.equal(recoverIndustryOpinion(base,old,[]),base);
+  assert.equal(recoverIndustryOpinion(base,old.replace('个人判断','正式公告'),pool),base);
+  const same=base+'\n\n[链接](https://x.com/tester/status/456)';
+  assert.equal(recoverIndustryOpinion(same,old,pool),same);
+});
+
+test('do not turn individual timings into an official spec, deployment into a menu, or zero fees into zero credentials', () => {
+  const note='https://linux.do/t/topic/123',post='https://x.com/team/status/121',repo='https://github.com/owner/project';
+  const src=['Url: '+note+'\nContent Summary: 帧数偏差 ±0.4 秒',
+    'Url: '+post+'\nContent Summary: Deploy today.\nEvidence Scope: 产品团队原文',
+    'Url: '+repo+'\nDescription: 读取多个平台，零 API 费用'];
+  const draft='## 今日焦点\n\n### 1. 时长\n\n官方允许**帧数偏差 ±0.4 秒**，[示例]('+note+')。\n\n### 2. 发布\n\n[部署]('+post+')，无需额外导出步骤。\n\n## 开源 TOP\n\n### 工具\n\n**一个 CLI 接入七个平台，不用申请 API Key。** [说明]('+repo+')。';
+  const scoped=scopeDailyClaims(draft,src);
+  assert.match(scoped,/据作者说，时长可能相差 \*\*±0.4 秒\*\*/);
+  assert.doesNotMatch(scoped,/官方允许|无需额外导出|不用申请/);
+  assert.equal(scopeDailyClaims(scoped,src),scoped);
+  assert.equal(scopeDailyClaims(draft,src.map(x=>x.replace('0.4','0.6').replace('today','without export').replace('零 API 费用','免申请 API Key'))),draft);
+});
+test('long-step edit respects link text, conditions and quoted material', () => {
+  const lead='请先把原始文档和需要翻译的部分放在同一个文件夹中进行备份，最后用你熟悉的编辑器打开校对后的译文并重新检查两份材料的区别。';
+  const src='## 今日焦点\n\n### 1. 测试\n\n'+lead+'\n\n如果'+lead+'\n\n['+lead+'](https://example.org/item)\n\n“'+lead+'”';
+  assert.equal(scopeDailyClaims(src,[]),src.replace('，最后用','。最后用'));
+});
 const daily = url => ({ type:'news', source:'SuperTechFans HackerNews', title:'AI report',
   description:'An aggregated account of the original story', published_date:'Mon, 28 Dec 2026 07:10:10 +0800', url });
 const page = html => new Response(html, {headers: {'content-type':'text/html'}});

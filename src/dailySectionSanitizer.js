@@ -148,6 +148,14 @@ export function normalizeDailyTopEvidenceLinkLabels(markdown) {
     const factLabel = String(item.title || "").replace(/\s+/g, " ").trim();
     if (!factLabel || !item.block.includes(originalLink)) continue;
     const cleanLabel = String(sourceLink.title || "").replace(/\*\*/g, "").trim();
+    // Keep context outside an overlong link. A second headline after “可以”
+    // is not a grammatical substitute for the action the author described.
+    const context = /^(直接)?(从[^。，【】\n]{4,32}?(?:Agent|客户端|控制台|浏览器))\s*((?:部署|发布|创建|生成|导出).{2,10})$/u.exec(cleanLabel);
+    if (context && countDailyHighlightCharacters(cleanLabel) > 24) {
+      output = output.replace(item.block, () => item.block.replace(originalLink,
+        () => (context[1] || '') + context[2] + ' [' + context[3] + '](' + sourceLink.url + ')'));
+      continue;
+    }
     // Keep the verb in the sentence instead of replacing it with a noun headline.
     const action = /^(整理|对照|列出|比较|测试|分享|实测|总结|展示)了(.+)$/u.exec(cleanLabel);
     if (action && countDailyHighlightCharacters(cleanLabel) > 24 && countDailyHighlightCharacters(action[2]) <= 24) {

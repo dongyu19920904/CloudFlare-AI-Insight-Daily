@@ -16,13 +16,29 @@ function scopeNews(text, source) {
     if (/帧数偏差\s*±\d+(?:\.\d+)?\s*秒/.test(evidence)) {
       text = text.replace(/^\*\*([^*\n]{1,24}?)\s*允许帧数偏差\s*(±\d+(?:\.\d+)?\s*秒)。\*\*/m,
         '**作者提醒：$1 的时长偏差可能达到 $2。**')
-        .replace(/官方(?:\*\*)?允许帧数偏差(?:\*\*)?，/g, '');
+        .replace(/官方(?:\*\*)?允许帧数偏差(?:\*\*)?，/g, '')
+        .replace(/官方允许(?:\*\*)?帧数偏差\s*(±\d+(?:\.\d+)?\s*秒)(?:\*\*)?/g,
+          (match, amount) => evidence.replace(/\s/g,'').includes(amount.replace(/\s/g,''))
+            ? '据作者说，时长可能相差 **' + amount + '**' : match)
+        .replace('帧数偏差是踩坑高频点', '修改视频时，画面可能对不齐');
     }
     if (/无法显示此回复|拒答|只有新开对话/.test(source)) {
       text = text.replace(/^(### (?:\d+\.\s*)?)(?!用户|一位|有用户|发帖人)([^*\n]{1,40}拒绝[^*\n]{0,30}中断对话)$/m,'$1用户反馈：$2')
         .replace(/^\*\*(?!用户|一位|有用户|发帖人)([^*\n]{1,40}(?:新开对话|另开窗口)[^*\n]{0,30})\*\*/m,
         '**发帖人说，$1**').replace(/截图显示系统提示说明：[^。\n[\]]+。/g,'');
     }
+  }
+  if (/^Evidence Scope: 产品团队原文/m.test(source)) {
+    if (!/export|switch|导出|切换/i.test(evidence)) {
+      text = text.replace(/，(?:不需要|无需)(?:额外|手动)?导出(?:或切换环境|步骤)?。/g, '。');
+    }
+    if (/\bsome presents\b.*\bcoolest\b/i.test(evidence)) {
+      text = text.replace(/将为假期内构建并分享应用的用户提供奖励/g, '会给部分假期里分享出色作品的用户送礼物');
+    }
+  }
+  if (/^Evidence Scope: 预发布版/m.test(source)) text = text.replace(/预\*\*发布版\*\*/g, '**预发布版**');
+  if (/\b(lost|won)\b.*percent of the time/i.test(evidence)) {
+    text = text.replace(/(输给[^*。\n]{1,12}|获胜)的概率(?:高)?达\s*(\d+%)/g, '$1的场次占 $2');
   }
   if (/\bopen[- ]weight\b/i.test(evidence) && !/open[- ]source|开源/i.test(evidence)) {
     text = text.replace(/^(\*\*(?:国产)?)开源模型/gm, '$1开放权重模型');
@@ -51,6 +67,27 @@ function scopeNews(text, source) {
   return text;
 }
 
+// Repairs sometimes replace an independent opinion with a copy of a TOP story.
+// Reuse only an earlier, attributed opinion from the original author pool.
+export function recoverIndustryOpinion(repaired, first, authorPosts = []) {
+  const section = /^## [^\n]*行业变化与个人影响[^\n]*\n[\s\S]*?(?=^## |(?![\s\S]))/m;
+  if (!authorPosts.length || section.test(repaired)) return repaired;
+  const opinion = first.match(section)?.[0];
+  if (!opinion || (opinion.match(/^### /gm) || []).length !== 1 ||
+      !/个人(?:判断|观点|预测)/.test(opinion) || /!\[|<|https?:\/\/(?:www\.)?aivora\.cn/.test(opinion)) return repaired;
+  const links = extractDailyMarkdownLinks(opinion);
+  if (links.length !== 1) return repaired;
+  const url = links[0].url;
+  const source = authorPosts.find(item => sourceUrl(item) === url);
+  if (!source || !/^https:\/\/x\.com\/\w+\/status\/\d+$/.test(url)) return repaired;
+  const author = url.split('/status/')[0].replace('https://x.com/', '');
+  if (extractDailyMarkdownLinks(repaired).some(l => l.url.replace('twitter.com/', 'x.com/').split('/status/')[0].toLowerCase() === 'https://x.com/'+author.toLowerCase())) return repaired;
+  let text = opinion.trim().replace(/\[这条帖子\]/g,'[个人预测]');
+  if (/\bwide access\b/i.test(source)) text = text.replace('能接触全量公司数据','能广泛查阅公司数据');
+  text = text.replace(/\s*在\[个人预测\](\([^)]+\))中提出：/, ' 提出了一个[个人预测]$1。');
+  return repaired.replace(/^## [^\n]*开源\s*TOP/m, match => text + '\n\n' + match);
+}
+
 // Only split at a complete linked statement followed by an independent clause.
 function separateClaim(text) {
   const links = dailyInlineLinkRanges(text);
@@ -71,6 +108,38 @@ function separateClaim(text) {
   return text.slice(0, end) + '。' + explanation;
 }
 
+// Last-pass copy edit only: source labels, separate steps and independent
+// clauses. Never split link text, code, quotations or conditional statements.
+function compactProse(section) {
+  const top = /^##[^\n]*今日焦点/.test(section);
+  if (!top && !/^##[^\n]*(?:开源\s*TOP|社媒精选)/.test(section)) return section;
+  if (section.includes('~~~') || section.includes('\x60\x60\x60')) return section;
+  return section.split(/(?=^### )/m).map(block => {
+    if (!block.startsWith('### ')) return block;
+    const mask = /!?\[[^\]\n]*\]\([^\n]+?\)|\*\*[^*\n]+\*\*|“[^”\n]*”|"[^"\n]*"|「[^」\n]*」/g;
+    return block.replace(/^(?![#<!\s-])[^\r\n]+/gm, line => {
+      if (/[\x60<>\u0000]|https?:\/\/[^\s]+\([^)]*\)/.test(line)) return line;
+      const parts = [];
+      const prose = line.replace(mask, s => '\u0000'+(parts.push(s)-1)+'\u0000');
+      const restore = s => s.replace(/\u0000(\d+)\u0000/g, (_,i) => parts[i]);
+      if (/[[\]“”「」"]/.test(prose)) return line;
+      let result = prose.replace(/[^。！？]+/g, sentence => {
+        if (!analyzeDailyReadability(restore(sentence)).overlongSentenceCount ||
+            /如果|除非|只要|因为|虽然|即使|只有|假如|一旦|不但/.test(sentence)) return sentence;
+        return sentence.replace(/：(?=他在|她在|在实现)/g,'。')
+          .replace(/，(?=同时配套|最后用|再用|软件工程里|他还|她还)/g,'。')
+          .replace(/(插件)，支持/g, '$1。插件支持')
+          .replace(/(格式|文件|JSON)，专为/g, '$1。它专为')
+          .replace(/(读取和搜索) ([\w]+、[\w、]+)等平台内容/, '$1多个平台的内容。覆盖 $2 等平台');
+      });
+      if (top && parts.filter(p=>p.startsWith('**')).length === 2 && (block.match(/\*\*/g)||[]).length === 4) {
+        result = result.replace(/(?:\b[A-Z]{2,8}-\d+(?:\.\d+)*|\b[a-z]{2,12}\d+\.\d+|\dD\s*打印机|亚马逊|跨端同步|图像生成|自动审查|全文搜索|浏览器助手)/, '**$&**');
+      }
+      return restore(result);
+    });
+  }).join('');
+}
+
 // After the last model call, before either preview or publication. Keep media,
 // link destinations, multi-source stories and unrelated sections intact.
 export function scopeDailyClaims(markdown, items) {
@@ -78,6 +147,16 @@ export function scopeDailyClaims(markdown, items) {
   const sections = markdown.split(/(?=^##[ \t])/m);
   const dates = new Set();
   const result = sections.map(section => {
+    if (/^##[^\n]*开源\s*TOP/.test(section)) {
+      return section.split(/(?=^### )/m).map(block => {
+        const links = extractDailyMarkdownLinks(block);
+        const description = links.length === 1 && sources.get(links[0].url)?.match(/^Description: (.+)$/m)?.[1];
+        if (!description || !/零\s*API\s*费用/i.test(description) || /API\s*Key|密钥|免申请/i.test(description)) return block;
+        // "No API fees" says nothing about authentication or platform count.
+        return block.replace(/一个 CLI 接入[一二三四五六七八九十\d]+个平台，不用申请 API Key。/, '用一个 CLI 查多个平台。')
+          .replace(/、但不想逐个申请接口权限的开发者/, '的开发者');
+      }).join('');
+    }
     const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
     const product = /^##[^\n]*产品与功能更新/.test(section);
     if (!fun && !product && !/^##[^\n]*今日焦点/.test(section)) return section;
@@ -118,8 +197,12 @@ export function scopeDailyClaims(markdown, items) {
       return fixed + media;
     }).join('');
   });
-  return result.map(section => dates.size > 1 && /^##[^\n]*今日摘要/.test(section)
-    ? section.replace(/，同日[ \t]+(?=[A-Za-z])/, '，') : section).join('');
+  const observedShare = result.some(s => /^##[^\n]*今日焦点/.test(s) && /输给[^*。\n]{1,12}的场次占/.test(s));
+  return result.map(section => {
+    if (!/^##[^\n]*今日摘要/.test(section)) return compactProse(section);
+    if (observedShare) section = section.replace(/(输给[^*。\n]{1,12})的概率为百分之/g, '$1的场次占百分之');
+    return dates.size > 1 ? section.replace(/，同日[ \t]+(?=[A-Za-z])/, '，') : section;
+  }).join('');
 }
 
 function reviewSocialClaim(block, sources) {
