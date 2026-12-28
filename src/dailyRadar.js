@@ -91,15 +91,22 @@ async function readAibase(keys, known, get, now, previous) {
     const date = Date.parse(article.addtime);
     if (String(article.Id) !== match[1] || article.title !== title || !/(?:Z|[+-]\d\d:\d\d)$/.test(article.addtime) ||
         !(date <= now && now - date < 48 * HOUR)) continue;
-    const description = stripHtml(article.summary || '').replace(/\s+/g,' ').trim().slice(0,850);
+    const htmlBody = typeof article.summary === 'string' ? article.summary : '';
+    const description = stripHtml(htmlBody.replace(/<img\b[^>]*>/gi, '')).replace(/\s+/g,' ').trim().slice(0,850);
     if (description.length < 90 || !/智能体|模型|人工智能|AI\s*编程助手|ChatGPT|Codex|Claude|Gemini|DeepSeek|Grok|OpenAI/i.test(title)) continue;
     if (/爆料|传闻|疑似|网传|据传|或将|泄露/.test(title)) continue;
     const walkthrough = /离线教学|预设镜头|上手教程|操作演示/.test(description) &&
       /对比|暂停|导出|批注/.test(description) && /尚不支持|仍需|测试阶段/.test(description);
     const practical = /上线|发布|新增|降价|开放|调整|下线|支持|恢复/.test(title);
     if (!practical && !walkthrough && !/实测|对比|实验|评测|测试|基准/.test(description)) continue;
-    return { type:'news', url, source:'AIbase', title, description, published_date:new Date(date).toISOString(),
-      details:{ sourceKind:'radar-media', radarScore:walkthrough && now - date < 12 * HOUR ? 64 : practical ? 32 : 16 } };
+    const details = { sourceKind:'radar-media', radarScore:walkthrough && now - date < 12 * HOUR ? 64 : practical ? 32 : 16 };
+    // Reuse the normal source-matched media path, not an arbitrary card or article URL.
+    const thumb = article.thumb;
+    if (/^https:\/\/upload\.chinaz\.com\/\d{4}\/\d{4}\/[\w-]{8,100}\.(?:png|jpe?g|webp)$/i.test(thumb) &&
+        [...htmlBody.matchAll(/<img\b[^>]*\ssrc=["']([^"']+)["']/gi)].some(m => m[1] === thumb)) {
+      details.content_html = '<img src="' + thumb + '">';
+    }
+    return { type:'news', url, source:'AIbase', title, description, published_date:new Date(date).toISOString(), details };
   }
   return null;
 }

@@ -184,6 +184,14 @@ test('AIbase cross-checks the Chinese list, article ID, canonical, headline, dat
   assert.equal(accepted[0].title,title);
   assert.equal(accepted[0].url,cn);
   assert.equal(accepted[0].details.sourceKind,'radar-media');
+  const thumb = 'https://upload.chinaz.com/2026/1228/123456789.png';
+  const illustrated = await run({thumb,summary:record.summary+'<img src="'+thumb+'">'});
+  assert.equal(illustrated[0].details.content_html, '<img src="'+thumb+'">');
+  assert.ok(illustrated[0].description.includes('文档'));
+  assert.ok(!illustrated[0].description.includes(thumb));
+  assert.equal((await run({thumb}))[0].details.content_html,undefined);
+  const foreign = thumb.replace('chinaz.com','example.com');
+  assert.equal((await run({thumb:foreign,summary:record.summary+'<img src="'+foreign+'">'}))[0].details.content_html,undefined);
   for (const change of [{Id:1},{title:'另一个标题'},{addtime:ago(50)},{addtime:ago(-1)},{addtime:''},{summary:'仅标题'}]) {
     assert.deepEqual(await run(change),[]);
   }
@@ -292,6 +300,15 @@ test('unchanged, edited or missing evidence cannot prove a better automatic edit
   assert.equal(cosmetic.inPrior,10);
   assert.ok(cosmetic.unresolved.includes('no-demonstrated-event-change'));
   assert.equal(check(draft(ids),revised).missedLeads.length,3);
+  const alt=(seq,label)=>reviewDailyRevision({baseline:draft(ids),markdown:draft(seq),
+    prompt:prompt(revised)+'\n------\n'+label+' 1:\nPublished: '+ago(32)+'\nUrl: https://source.example/19',cutoff:now});
+  const last=[...revised.slice(0,9),19];
+  const spare=alt(last,'去重备用');
+  assert.equal(spare.items[9].replacement,1);
+  assert.equal(spare.items[9].hours,32);
+  assert.equal(spare.within24h,9);
+  assert.ok(alt(last,'社媒候选').unresolved.includes('unverified-top'));
+  assert.ok(alt([19,...revised.slice(1)],'去重备用').unresolved.includes('selected-leads-missing-from-body'));
   assert.equal(check(draft(revised),revised,true).status,'not-proven');
   assert.equal(check(draft(revised),revised).status,'editorial-review-required');
   assert.ok(check(draft(revised).split('## AI趣闻')[0],revised).unresolved.includes('missing-fun'));

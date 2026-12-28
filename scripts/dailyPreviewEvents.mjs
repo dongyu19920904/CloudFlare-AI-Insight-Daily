@@ -41,13 +41,14 @@ export function reviewDailyRevision({baseline, markdown, prompt, cutoff, edited 
   });
   const candidates = new Map();
   for (const block of String(prompt || '').split(/^------\s*$/m)) {
-    const match = block.match(/^TOP 候选 (\d+):[ \t]*\r?\n([\s\S]*)/m);
+    const match = block.match(/^(TOP 候选|去重备用) (\d+):[ \t]*\r?\n([\s\S]*)/m);
     if (!match) continue;
-    const url = match[2].match(/^Url: (\S+)/m)?.[1];
-    const published = match[2].match(/^Earlier post\/discussion: (\S+)/m)?.[1] ||
-      match[2].match(/^Published: (\S+)/m)?.[1];
-    if (url) candidates.set(normalizeReplayUrl(url), {
-      slot:Number(match[1]), key:getDailyPromptItemEventKey(match[2]),
+    const [, category, number, data] = match;
+    const url = data.match(/^Url: (\S+)/m)?.[1];
+    const published = data.match(/^Earlier post\/discussion: (\S+)/m)?.[1] ||
+      data.match(/^Published: (\S+)/m)?.[1];
+    if (url && !candidates.has(normalizeReplayUrl(url))) candidates.set(normalizeReplayUrl(url), {
+      ...(category === 'TOP 候选' ? {slot:Number(number)} : {replacement:Number(number)}), key:getDailyPromptItemEventKey(data),
       time:/T\d\d:\d\d.*(?:Z|[+-]\d\d:\d\d)$/.test(published) ? Date.parse(published) : NaN
     });
   }
@@ -56,7 +57,7 @@ export function reviewDailyRevision({baseline, markdown, prompt, cutoff, edited 
     const source = candidates.get(link);
     const possibleRepeat = oldStories.some(o => (source?.key && o.key === source.key) || isSameDailyPromptEventTitle(row.title,o.title));
     const hours = (cutoff - source?.time) / 3600000;
-    return {number:row.number, title:row.title, link, slot:source?.slot, reused:oldLinks.has(link),
+    return {number:row.number, title:row.title, link, slot:source?.slot, replacement:source?.replacement, reused:oldLinks.has(link),
       possibleRepeat, hours:Number.isFinite(hours) && hours>=0 ? hours : null};
   });
   const matched = new Set(items.map(i => i.link).filter(Boolean));

@@ -156,7 +156,9 @@ test("summary prompt asks for three progressive sentences instead of parallel he
 
   assert.match(prompt, /大事件/);
   assert.match(prompt, /主线变化/);
-  assert.match(prompt, /同一件事.*适用限制/);
+  assert.match(prompt, /来自不同条目.*适用限制/);
+  assert.match(prompt, /不要三句都讲同一件事/);
+  assert.doesNotMatch(prompt, /接住同一件事/);
   assert.match(prompt, /只给一个能核对结果的小动作/);
   assert.match(prompt, /读者判断/);
   assert.match(prompt, /不能复述第一句/);

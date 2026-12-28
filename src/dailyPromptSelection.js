@@ -657,17 +657,22 @@ function buildDailyPromptCandidate(item) {
       // Keep the original headline for matching, but don't turn a case-study teaser into a rule.
       const caseStudy = radarSummary && item.url.startsWith('https://openai.com/business/customer-stories/');
       const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
-      itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
+      // A truncated conditional is not a promise. Keep the complete, attributed part.
+      const excerpt = change === 'response' && /(?:…|\.{3})$/.test(plainTextContent)
+        ? plainTextContent.replace(/(?<=[.!?])\s+[^.!?]+(?:…|\.{3})$/, '') : plainTextContent;
+      itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${excerpt}`;
       if (change) {
         itemText += '\nEvidence Scope: ' + (productRelease
           ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '这是具体的产品变更，不是日榜仓库。保留版本号，说明使用者怎样验证。'
           : change === 'incident' ? '服务状态原文。先说受影响的人现在要检查什么。区分故障时间与更新日期，保留时区、已恢复状态和不要做的事；可能受影响不等于已丢失。'
-          : change === 'response' ? '当事人回应。署名转述原帖，分清测试范围、明确否认和已停止的部分。不升级为公司公告，不使用聚合站的定性。'
-          : change === 'comparison' ? '媒体榜单。注明媒体、统计期和具体任务；不同赛道分数不可横比。给读者一个用自己材料复核的建议，不写成新模型发布。'
+          : change === 'response' ? '当事人回应。用 Source 的 @账号署名，不猜职务。区分做了什么、明确否认了什么、现在是否结束。不可推及所有账号、保证安全、补写未来承诺或升级成公司公告。'
+          : change === 'comparison' ? '媒体榜单。写清统计期、一个具体任务与参照组。用户选工具该看哪一列？给一个同题比较的方法。不同赛道分数不可横比，入榜不等于发布。'
           : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
           : '产品团队原文。区分演示、灰度与全量；只给原文支持的操作，不补价格、额度和资格。');
       } else if (radarMedia) {
-        itemText += "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。报道日期不等于实验或上线日期。对比实验写清谁评谁、比的是什么，不把偏好比例当准确率。";
+        itemText += /离线教学|预设镜头|上手教程|操作演示/.test(plainTextContent)
+          ? "\nEvidence Scope: 媒体报道。按原文示范一个无需准备或低成本的练习：从哪开始，在哪一步停一下，看什么变化。给出导出或兼容限制。报道重点是动手过程，不是开源仓库推荐。"
+          : "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。报道日期不等于实验或上线日期。对比实验写清谁评谁、比的是什么，不把偏好比例当准确率。";
       } else if (radarSummary) {
         itemText += "\nEvidence Scope: 仅有官方摘要，非全文。只写摘要明示的动作与限制，不推断审批条件、适用范围或效果。";
       }

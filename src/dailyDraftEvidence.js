@@ -11,15 +11,25 @@ const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 function scopeNews(text, source) {
   const evidence = summary(source);
   if (!evidence) return text;
+  // A bylined, partial reply is evidence of what the author said, not a
+  // corporate commitment or a way for readers to inspect their own accounts.
+  if (/^Evidence Scope: 当事人回应/m.test(source)) {
+    const by = source.match(/^Source: (@\w{1,30})$/m)?.[1];
+    if (by && /\b(?:turned off|ended|stopped|disabled) (?:the |this )?(?:test|experiment)\b/i.test(evidence)) {
+      text = text.replace(/(?:Anthropic|OpenAI|Google|谷歌|官方)(?: 的)?\s*(?:工程师|发言人|负责人)(?:\s*@\w+)?(?=在|称|表示|回应|解释)/g, by + ' ')
+        .replace(/(?:用户可确认|可以确定|可确认)自己的对话内容未被读取[🔒]?[，。](?:但)?/gu, '')
+        .replace(/，(?:公司|官方|团队)表示若[^。[\]\n]*?(?:说明|通知|公告)(?=。)/g, '');
+    }
+  }
   // Platform users can describe their own result, not establish a provider's SLA.
   if (/^Url: https:\/\/(?:linux\.do\/t\/|(?:www\.)?v2ex\.com\/t\/|m\.okjike\.com\/originalPosts\/)/im.test(source)) {
     if (/帧数偏差\s*±\d+(?:\.\d+)?\s*秒/.test(evidence)) {
       text = text.replace(/^\*\*([^*\n]{1,24}?)\s*允许帧数偏差\s*(±\d+(?:\.\d+)?\s*秒)。\*\*/m,
         '**作者提醒：$1 的时长偏差可能达到 $2。**')
         .replace(/官方(?:\*\*)?允许帧数偏差(?:\*\*)?，/g, '')
-        .replace(/官方允许(?:\*\*)?帧数偏差\s*(±\d+(?:\.\d+)?\s*秒)(?:\*\*)?/g,
-          (match, amount) => evidence.replace(/\s/g,'').includes(amount.replace(/\s/g,''))
-            ? '据作者说，时长可能相差 **' + amount + '**' : match)
+        .replace(/官方允许(?:\*\*)?帧数偏差\s*(?:\*\*)?(±(?:\*\*)?\d+(?:\.\d+)?(?:\*\*)?\s*秒)(?:\*\*)?/g,
+          (match, amount) => evidence.replace(/\s/g,'').includes(amount.replace(/[\s*]/g,''))
+            ? '据作者说，时长可能相差 **' + amount.replace(/\*/g,'') + '**' : match)
         .replace('帧数偏差是踩坑高频点', '修改视频时，画面可能对不齐');
     }
     if (/无法显示此回复|拒答|只有新开对话/.test(source)) {
@@ -30,7 +40,10 @@ function scopeNews(text, source) {
   }
   if (/^Evidence Scope: 产品团队原文/m.test(source)) {
     if (!/export|switch|导出|切换/i.test(evidence)) {
-      text = text.replace(/，(?:不需要|无需)(?:额外|手动)?导出(?:或切换环境|步骤)?。/g, '。');
+      text = text.replace(/，(?:不需要|无需)(?:额外|手动)?(?:导出(?:或切换环境|步骤)?|切换到其他工具)。/g, '。');
+    }
+    if (!/configur|setup|配置/i.test(evidence)) {
+      text = text.replace(/，(?:不必|不用|无需)(?:再|手动)?配置(?:云端)?环境。/g, '。');
     }
     if (/\bsome presents\b.*\bcoolest\b/i.test(evidence)) {
       text = text.replace(/将为假期内构建并分享应用的用户提供奖励/g, '会给部分假期里分享出色作品的用户送礼物');
@@ -127,7 +140,7 @@ function compactProse(section) {
         if (!analyzeDailyReadability(restore(sentence)).overlongSentenceCount ||
             /如果|除非|只要|因为|虽然|即使|只有|假如|一旦|不但/.test(sentence)) return sentence;
         return sentence.replace(/：(?=他在|她在|在实现)/g,'。')
-          .replace(/，(?=同时配套|最后用|再用|软件工程里|他还|她还)/g,'。')
+          .replace(/，(?=同时配套|最后用|再用|软件工程里|他还|她还|其中还|作者还|目前只|该项目|这一功能|该功能|该版本|用户还可|这意味着|这也是|后者|前者|两者|它还|他认为|他担心|她担心|它能|该工具|但目前|团队还|目前仍|目前处于|开发者可|普通用户|该测试|有用户)/g,'。')
           .replace(/(插件)，支持/g, '$1。插件支持')
           .replace(/(格式|文件|JSON)，专为/g, '$1。它专为')
           .replace(/(读取和搜索) ([\w]+、[\w、]+)等平台内容/, '$1多个平台的内容。覆盖 $2 等平台');
@@ -154,6 +167,8 @@ export function scopeDailyClaims(markdown, items) {
         if (!description || !/零\s*API\s*费用/i.test(description) || /API\s*Key|密钥|免申请/i.test(description)) return block;
         // "No API fees" says nothing about authentication or platform count.
         return block.replace(/一个 CLI 接入[一二三四五六七八九十\d]+个平台，不用申请 API Key。/, '用一个 CLI 查多个平台。')
+          .replace(/，(?:不用|无需|不需要)(?:申请|提供)?(?:各平台的)?\s*API\s*Key(?=。)/gi,'')
+          .replace(/零\s*API\s*费用搜索[一二三四五六七八九十\d]+个平台/g, '用一条命令搜索多个平台')
           .replace(/、但不想逐个申请接口权限的开发者/, '的开发者');
       }).join('');
     }

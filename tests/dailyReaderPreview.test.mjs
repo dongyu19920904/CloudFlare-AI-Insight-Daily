@@ -50,6 +50,21 @@ test('do not turn individual timings into an official spec, deployment into a me
   assert.equal(scopeDailyClaims(scoped,src),scoped);
   assert.equal(scopeDailyClaims(draft,src.map(x=>x.replace('0.4','0.6').replace('today','without export').replace('零 API 费用','免申请 API Key'))),draft);
 });
+test('bylines and user tests remain scoped even after model repair and numeric emphasis', () => {
+  const sources = [
+    'Source: @writer\nUrl: https://x.com/writer/status/123\nContent Summary: We turned off the test.\nEvidence Scope: 当事人回应。',
+    'Url: https://linux.do/t/topic/123\nContent Summary: 帧数偏差±0.4秒',
+    'Url: https://github.com/test/demo\nDescription: 多平台，零 API 费用',
+  ];
+  const raw = '## 今日焦点\n### 1. 测试结束\nAnthropic 工程师在[测试说明](https://x.com/writer/status/123)里回应，公司表示若决定正式推出类似机制会提前说明。\n### 2. 偏差\n[记录](https://linux.do/t/topic/123)提到官方允许帧数偏差 ±**0.4 秒**。\n## 开源 TOP\n### 工具\n[演示](https://github.com/test/demo)，不需要各平台的 API Key。';
+  const actual = scopeDailyClaims(raw,sources);
+  assert.match(actual,/@writer 在/);
+  assert.match(actual,/据作者说，时长可能相差 \*\*±0.4 秒\*\*/);
+  assert.doesNotMatch(actual,/工程师|提前说明|不需要各平台|官方允许/);
+  assert.equal(scopeDailyClaims(actual,sources),actual);
+  assert.equal(scopeDailyClaims(raw,[]),raw);
+});
+
 test('long-step edit respects link text, conditions and quoted material', () => {
   const lead='请先把原始文档和需要翻译的部分放在同一个文件夹中进行备份，最后用你熟悉的编辑器打开校对后的译文并重新检查两份材料的区别。';
   const src='## 今日焦点\n\n### 1. 测试\n\n'+lead+'\n\n如果'+lead+'\n\n['+lead+'](https://example.org/item)\n\n“'+lead+'”';

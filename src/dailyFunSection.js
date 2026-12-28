@@ -106,9 +106,12 @@ export function quotedDailyFun(candidates) {
     const contrast = story.match(/(?:^|。)\s*(AI [^，。\n]{2,15}到(?:了)?\s*\d{1,2}\s*分)，但([^。\n]{4,38}像[^。\n]{2,20})。/u);
     if (!author || !project || !contrast || !/[\u4e00-\u9fff]/.test(project) ||
         !/^[\p{L}\d ，、]+$/u.test(contrast[0].trim().replace(/^。|。$/g, ""))) continue;
-    return "## **😄 AI趣闻**\n\n### AI 交卷了，先别急着打分\n\n" +
+    const flat = /建模|楼房|楼宇|大楼/.test(contrast[2]) && /面片|纸片/.test(contrast[2]);
+    const headline = flat ? "AI 盖的楼，换个角度就露馅了" : "AI 交卷了，先别急着打分";
+    return "## **😄 AI趣闻**\n\n### " + headline + "\n\n" +
       author + " 在[「" + project + "」的制作记录](" + url + ")里晒出了自己的评分。" +
-      "“**" + contrast[1] + "**，但" + contrast[2] + "。” 📝";
+      "“**" + contrast[1] + "**，但" + contrast[2] + "。”" +
+      (flat ? " 🏙️ 从天上看是精装房，从侧面看只剩一张户型图。" : " 📝");
   }
   return "";
 }
