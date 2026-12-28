@@ -1455,9 +1455,14 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
     let openAiUpdates = [], authorPosts = [], social = [];
     if (options.groundDailyNews) {
         // Fetch independently from grounding. Never write radar stories to the shared cache.
+        // Branch-only comparison: archived Dec 28 inputs plus current read-only publisher data.
+        // This instrumentation is excluded from the Worker release tree.
+        const withLiveFeeds = dateStr === getISODate() ||
+            (options.skipSourceCacheWrite && dateStr === '2026-12-28');
+        debugInfo.replayWithLiveFeeds = withLiveFeeds;
         const [grounded, radar] = await Promise.all([
             groundDailyNewsSources(allUnifiedData, selection.selectedContentItems),
-            dateStr === getISODate() ? loadDailyRadar(Object.values(allUnifiedData).flat(), replayItems) : null,
+            withLiveFeeds ? loadDailyRadar(Object.values(allUnifiedData).flat(), replayItems) : null,
         ]);
         allUnifiedData = grounded.data;
         if (radar) {
@@ -1465,7 +1470,7 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
             allUnifiedData = { ...allUnifiedData, news: [...(allUnifiedData.news || []), ...radar.items] };
         }
         // Only the main daily sees the verified originals, never the shared news cache.
-        if (dateStr === getISODate()) {
+        if (withLiveFeeds) {
             let pack;
             try {
                 pack = await getFromKV(env.DATA_KV, dateStr + '-daily-authors');
