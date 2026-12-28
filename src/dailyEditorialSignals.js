@@ -1,7 +1,7 @@
 import { stripHtml } from './helpers.js';
 
-const MAJOR_PRODUCT = /\b(?:openai|chatgpt|gpt[\s-]?\d|codex|anthropic|claude|opus|sonnet|fable|google|gemini|deepmind|deepseek|qwen|kimi|grok|nvidia|hyra|sensenova|longcat)\b|混元|讯飞|星火|商汤|智谱|豆包|通义|英伟达/i;
-const UPDATE = /发布|推出|上线|开放|开源|更新|新增|支持|现在可以|已经可以|已可|停用|下线|关闭|禁用|降价|涨价|introduc|announc|launch|release|roll(?:ing)? out|now (?:available|support)/i;
+const MAJOR_PRODUCT = /\b(?:openai|chatgpt|gpt[\s-]?\d|codex|anthropic|claude|opus|sonnet|fable|google|gemini|antigravity|deepmind|deepseek|qwen|kimi|grok|nvidia|hyra|sensenova|longcat|openrouter)\b|\bseedance(?=\d|\b)|混元|讯飞|星火|商汤|智谱|豆包|通义|英伟达/i;
+const UPDATE = /发布|推出|上线|开放(?!基础|研究|生态|模型|权重)|开源|更新|新增(?![^，。]{0,8}需求)|支持(?!者)|现在可以|已经可以|已可|停用|下线|关闭|禁用|降价|涨价|\b(?:introduc|announc|launch|release|roll(?:ing)? out|now (?:available|support|localized))/i;
 
 function titleOf(item) {
   return String(item?.title || '').replace(/^发布了[:：]\s*/, '').replace(/\s+/g, ' ').trim();
@@ -61,11 +61,49 @@ export function isOfficialDailyPublisher(value) {
   } catch { return false; }
 }
 
+function describesProductChange(text) {
+  const brand = MAJOR_PRODUCT.exec(text);
+  if (!brand || /(?:对比|相比|借助|使用|用|通过|替代|\bvs\.?|\busing)\s*$/i.test(text.slice(0, brand.index))) return false;
+  // Bind the verb to the product, not to a later sentence about a different subject.
+  const clause = text.slice(brand.index + brand[0].length).split(/[，。；！？!?;]/, 1)[0];
+  const action = UPDATE.exec(clause);
+  return !!action && action.index <= 32 && !/如何|研究人员|借助|通过|用来/.test(clause.slice(0, action.index));
+}
+
 export function isMajorDailyProductUpdate(item) {
   const title = titleOf(item);
-  const lead = `${title} ${dailyItemBody(item).slice(0, 220)}`;
-  const productSubject = MAJOR_PRODUCT.test(title) || (/模型|model|官方|团队版|企业版/i.test(title) && MAJOR_PRODUCT.test(lead));
-  return productSubject && UPDATE.test(lead) && !isUnconfirmedDailyModelRumor(item);
+  if (isUnconfirmedDailyModelRumor(item) ||
+      /发布(?:之)?前|旧照|合影|回顾|盘点|未(?:正式)?发布|即将|预计|疑似|传闻|提示有更新|被曝|pull request|rumou?r|before .{0,30}launch/i.test(title)) return false;
+  if (describesProductChange(title)) return true;
+  if (!MAJOR_PRODUCT.test(title) && !/模型|model|官方|团队版|企业版/i.test(title)) return false;
+  const [first, second = ''] = dailyItemBody(item).slice(0, 220).replace(/https?:\/\/\S+/gi, '').split(/[。！？!?\n]/, 2);
+  if (isOfficialDailyPublisher(item?.url)) return UPDATE.test(title + ' ' + first);
+  // A post can start with the problem, then name the product and what changed.
+  const update = second.match(MAJOR_PRODUCT)?.[0];
+  return describesProductChange(first) || Boolean(update && title.toLowerCase().includes(update.toLowerCase())
+    && /现已支持|现在可以|已可|now available/i.test(second) && describesProductChange(second));
+}
+
+export function isMajorDailyAcquisition(item) {
+  // Parenthetical company history is not the event being reported.
+  const headline = titleOf(item).replace(/[（(][^()（）]*[)）]/g, '');
+  return /(?:收购|并购|吞下|买下).{0,35}(?:亿|world\s+labs|AI|模型)|(?:亿|world\s+labs|AI|模型).{0,35}(?:收购|并购|吞下|买下)/i.test(headline);
+}
+
+// A quoted post or discussion can predate the feed. This is a conservative
+// ranking bound, never proof of an event or an entitlement.
+export function dailySignalTime(item) {
+  const feed = Date.parse(item.published_date || '');
+  if (/^https:\/\/(?:x|twitter)\.com\/\w+\/status\//i.test(item.url || '')) {
+    // Only the feed's explicit trailing quote marker, not arbitrary links in a post.
+    const quote = String(item.description || '').match(/\bLink:\s*https:\/\/(?:x|twitter)\.com\/\w+\/status\/(\d{18,20})\s*$/i);
+    if (quote) return Math.min(feed, Number(BigInt(quote[1]) >> 22n) + 1288834974657);
+  }
+  if (!/SuperTechFans/i.test(item.source || '')) return feed;
+  const mark = String(item.description || '').match(/\|\s*发布时间：(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d\d:\d\d)\s*#\s*https:\/\/news\.ycombinator\.com\/item\?id=/);
+  if (!mark) return feed;
+  const posted = Date.parse(mark[1] + 'T' + mark[2] + mark[3]);
+  return Number.isFinite(posted) ? Math.min(feed, posted) : feed;
 }
 
 // Editorial influence comes before illustration availability; missing popularity is not zero popularity.
@@ -73,14 +111,28 @@ export function getDailyEditorialPriority(item, referenceTime = NaN) {
   if (isTitleOnlyDailyItem(item)) return -80;
   if (isUnconfirmedDailyModelRumor(item)) return -60;
   let priority = 0;
-  if (isMajorDailyProductUpdate(item)) priority += isOfficialDailyPublisher(item?.url) ? 90 : 45;
+  const update = isMajorDailyProductUpdate(item);
+  const official = isOfficialDailyPublisher(item?.url);
+  if (update) priority += official ? 90 : 45;
   const text = `${titleOf(item)} ${dailyItemBody(item).slice(0, 240)}`;
-  if (/(?:收购|并购|吞下|买下).{0,35}(?:亿|world\s+labs|AI|模型)|(?:亿|world\s+labs|AI|模型).{0,35}(?:收购|并购|吞下|买下)/i.test(text)) priority += 65;
+  if (isMajorDailyAcquisition(item)) priority += 65;
   if (/微信交流群|加我小号|扫码进群|私信领取|年入百万|全网最大信誉台|U投首选/.test(text)) priority -= 40;
-  if (/实测|教程|工具|小工具|编辑器|writing|editor|tool/i.test(text) && Number.isFinite(referenceTime)) {
-    const age = referenceTime - Date.parse(item?.published_date || '');
-    if (age > 24 * 3600000) priority -= 12;
-    if (age > 36 * 3600000) priority -= 12;
+  const kind = item?.sourceType || item?.type;
+  if (kind !== 'project' && kind !== 'paper' && !item.radarScore && !item.details?.radarScore) {
+    // The digest timestamp dates the roundup, not the original article.
+    const roundup = /SuperTechFans|Hacker\s*News|BestBlogs|AI\s*日报/i.test(item.source || '') || /^AI\s*日报[:：]/i.test(titleOf(item));
+    const hours = (referenceTime - dailySignalTime(item)) / 3600000;
+    if (Number.isFinite(hours) && hours >= 0) {
+      // A day-old, second-hand launch is still usable, not today's breaking story.
+      if (hours > 24) {
+        if (update && !official) priority -= 15;
+        priority -= hours > 36 ? 24 : 12;
+      } else if (!roundup) priority += hours <= 12 ? 10 : 4;
+    }
+    // Prefer a concrete workflow with a visible result over a generic tools list.
+    if (/操作步骤|制作流程|复现步骤|实测对比|前后对比|实测过程|优缺点速查|终于不用|跑通/.test(text) &&
+        /对照|对比图|截图|效果|耗时|生成|导出|部署|复制粘贴|细节/.test(text)) priority += 8;
+    if (/什么原因[？?]|你们也是这样吗|求助|提示有更新/.test(text) && !official) priority -= 18;
   }
   return priority;
 }

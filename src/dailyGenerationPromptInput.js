@@ -155,7 +155,9 @@ function allocateDailyPromptItems(items = []) {
     project: reserveCounts.project >= buckets.project.length
       ? buckets.project
       : buckets.project.slice(1, reserveCounts.project + 1),
-    socialMedia: reservableSocialItems.slice(0, reserveCounts.socialMedia),
+    // When both sections can be filled, don't reserve every top-ranked post
+    // and then send only lower-ranked posts to the front page.
+    socialMedia: reserveCounts.socialMedia > 0 ? reservableSocialItems.slice(-reserveCounts.socialMedia) : [],
     paper: buckets.paper.slice(0, reserveCounts.paper),
     news: reserveCounts.news > 0 ? reservableNewsItems.slice(-reserveCounts.news) : [],
   };

@@ -25,7 +25,10 @@ test("daily prompt preserves date tolerance, dedupe, AI relevance, and GitHub sa
   const prompt = getSystemPromptSummarizationStepOne("2026-08-01");
 
   assert.match(prompt, /2026-08-01 当天素材/);
-  assert.match(prompt, /前 48-60 小时/);
+  assert.match(prompt, /近 12 小时.*近 24 小时.*前 48 小时/);
+  assert.doesNotMatch(prompt, /48-60 小时/);
+  assert.match(prompt, /转载时间不是首发时间/);
+  assert.match(prompt, /暗示不是兑现/);
   assert.match(prompt, /同一 URL 只能出现一次/);
   assert.match(prompt, /纯手机、游戏主机、VPN、生活方式/);
   assert.match(prompt, /Source: GitHub Trending Daily/);
@@ -94,10 +97,11 @@ test("daily prompt gives plain yellow conclusions and contextual cyan source lin
   assert.match(prompt, /不能只写“实测推文”/);
   assert.match(prompt, /媒体链接只能写成“报道\/整理”/);
   assert.match(prompt, /使用 4-5 个完整短句/);
-  assert.match(prompt, /### 1\. 模型降价让开发者调用成本再松一截/);
-  assert.match(prompt, /调用成本降了/);
-  assert.match(prompt, /\[三档模型都下调了调用费率\]\(URL\)/);
-  assert.doesNotMatch(prompt, /### 1\. \[模型降价让开发者调用成本再松一截\]/);
+  const example = prompt.split('示例格式：')[1].split('\n![')[0];
+  assert.match(example, /^### 1\. [^\[\]\n]{14,30}$/m);
+  assert.match(example, /^\*\*[^*\n]{6,18}\*\*.+\[[^\]]{8,24}\]\(URL\)/m);
+  assert.equal((example.match(/\*\*[^*\n]+\*\*/g) || []).length, 3);
+  assert.doesNotMatch(example, /^### .*\[/m);
 });
 
 test("daily prompt uses one semantic emoji only in news body text", () => {
@@ -152,6 +156,8 @@ test("summary prompt asks for three progressive sentences instead of parallel he
 
   assert.match(prompt, /大事件/);
   assert.match(prompt, /主线变化/);
+  assert.match(prompt, /同一件事.*适用限制/);
+  assert.match(prompt, /只给一个能核对结果的小动作/);
   assert.match(prompt, /读者判断/);
   assert.match(prompt, /不能复述第一句/);
   assert.match(prompt, /不要写成三条并列新闻/);

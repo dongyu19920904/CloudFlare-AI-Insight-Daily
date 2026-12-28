@@ -4,7 +4,10 @@ import { isDailySourceUrl } from "./dailyMarkdownItems.js";
 import { normalizeGithubProjectUrl } from "./githubTopProjectDedupe.js";
 import { isOfficialAccountOpportunityUrl } from "./accountOpportunityUtils.js";
 import { extractTelegramDailyImageCandidate } from "./dailyTelegramImageArchive.js";
-import { dailySocialContentFingerprint, focusDailyDigestItem, getDailyEditorialPriority, isMajorDailyProductUpdate, isTitleOnlyDailyItem, isUnconfirmedDailyModelRumor } from './dailyEditorialSignals.js';
+import {
+  dailySignalTime, dailySocialContentFingerprint, focusDailyDigestItem, getDailyEditorialPriority,
+  isMajorDailyAcquisition, isMajorDailyProductUpdate, isTitleOnlyDailyItem, isUnconfirmedDailyModelRumor,
+} from './dailyEditorialSignals.js';
 import {
   getDailyPromptItemEventKey,
   isFirstPartyDailyModelLaunch,
@@ -235,9 +238,7 @@ function scoreDailyPromptCandidate(candidate) {
 
   const sourceText = `${candidate?.source || ""} ${candidate?.title || ""} ${candidate?.description || ""}`.toLowerCase();
   const headlineText = `${candidate?.title || ""} ${candidate?.description || ""}`;
-  if (/(?:收购|并购|吞下|买下).{0,35}(?:亿|world\s+labs|AI|模型)|(?:亿|world\s+labs|AI|模型).{0,35}(?:收购|并购|吞下|买下)/i.test(headlineText)) {
-    score += 25;
-  }
+  if (isMajorDailyAcquisition(candidate)) score += 25;
   if (/(?:发布|推出).{0,20}TPU|TPU.{0,20}(?:发布|推出|第八代)/i.test(headlineText)) {
     score += 25;
   }
@@ -368,8 +369,12 @@ function summarizeDailyFunCandidate(candidate, selectedCandidates, reservedDaily
   };
 }
 
+// "Switch languages" in a desktop release note is not Nintendo Switch news.
+const AI_PRODUCT = /\bGoogle\s+Antigravity\b|\bAntigravity\b.{0,20}(?:\b(?:desktop|app|IDE)\b|界面|语言|中文|客户端)|\b(?:GLM[- ]?|Seedance\s*)\d/i;
+
 function hasAiRelevanceSignal(text) {
   return (
+    AI_PRODUCT.test(text) ||
     /\b(ai|agi|llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|xai|grok|copilot|sora|llama|mistral|deepseek|qwen|kimi|cursor|codex|mcp|rag|agent|agentic|prompt|prompts|transformer|diffusion|embedding|inference|fine[-\s]?tuning|vibe\s*cod(?:e|ing))\b/i.test(text) ||
     /\b(machine learning|deep learning|computer vision|natural language|neural network|generative|autonomous agent)\b/i.test(text) ||
     /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|推理|训练(?!营)|机器人.{0,60}(?:步态|越野|自主导航|避障|自主行走|抓取|运动控制)|提示词|开源模型|本地模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
@@ -378,6 +383,7 @@ function hasAiRelevanceSignal(text) {
 
 function hasStrongAiRelevanceSignal(text) {
   return (
+    AI_PRODUCT.test(text) ||
     /\b(ai|agi|llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|xai|grok|copilot|sora|llama|mistral|deepseek|qwen|kimi|cursor|codex|mcp|rag|agent|agentic|prompt|prompts|transformer|diffusion|embedding|inference|fine[-\s]?tuning|vibe\s*cod(?:e|ing))\b/i.test(text) ||
     /\b(machine learning|deep learning|computer vision|natural language|neural network|generative|autonomous agent)\b/i.test(text) ||
     /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|提示词|开源模型|本地模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
@@ -424,6 +430,12 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.description || "",
   ].join(" ");
   const headline = candidate?.title || "";
+  // A roundup's inaccessible source or a slogan is not an article body.
+  if (/原站访问受限.{0,12}未能核对|无法核实原文|未能获取原文/.test(candidate.plainText)) return false;
+  if (candidate.plainText?.length < 24 && /进入.{0,10}(?:新时代|时代)|未来可期|值得期待/.test(candidate.plainText)) return false;
+  // A mirror or aggregator can hide a repository or CI change behind a news URL.
+  if (/^GitHub\s*[-–—:：]\s*[\w.-]+\/[\w.-]+|提交的 Pull Request #\d+/i.test(headline)) return false;
+  if (/^(?:求推荐|求助|请推荐)/.test(headline)) return false;
   if (/[?？]\s*$/.test(headline) && /求推荐|推荐哪个|求助|请问/.test(headline)) return false;
 
   if (/^(?:[🖼🎬🔁\s]*)?(?:现在[，,]?它|太强了|叹为观止)/.test(headline) &&
@@ -481,7 +493,7 @@ function isDailyTrendingProjectCandidate(candidate) {
 }
 
 function isWelfareCandidateText(text) {
-  return /每日薅羊毛|薅羊毛|羊毛|福利|优惠|教育优帮|限免|白嫖|折扣|兑换|代金券|\b(?:coupon|promo|discount|freebie|free)\b|\bcredits?\s+(?:giveaway|bonus)\b/i.test(
+  return /每日薅羊毛|薅羊毛|羊毛|福利|优惠|教育优帮|限免|白嫖|折扣|兑换|代金券|返(?:还|多少|双倍)?积分|\b(?:coupon|promo|discount|freebie|free)\b|\bcredits?\s+(?:giveaway|bonus)\b/i.test(
     String(text || "")
   );
 }
@@ -510,6 +522,8 @@ function getDailyPromptEntityKey(candidate) {
   const majorEntities = [
     ["anthropic", /\b(anthropic|claude)\b/i],
     ["openai", /\b(openai|chatgpt|gpt[-\s]?\d|sora)\b/i],
+    // The editor and Gemini model can ship independent changes on the same day.
+    ["antigravity", /\bantigravity\b/i],
     ["google", /\b(google|gemini|deepmind)\b/i],
     ["deepseek", /\bdeepseek\b/i],
     ["microsoft", /\b(microsoft|copilot|azure ai)\b/i],
@@ -584,6 +598,18 @@ function extractMatchTokens(item) {
   return [...tokens];
 }
 
+// Two short reposts may share only the linked article, not the author's caption.
+function sharedArticleKey(html) {
+  const keys = new Set();
+  for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["'](https?:\/\/[^"']+)["']/gi)) {
+    let url;
+    try { url = new URL(href); } catch { continue; }
+    // Ignore channel footers, navigation and query-only article IDs.
+    if (/\/(?:[^/]+\.html?|\d{6,})\/?$/i.test(url.pathname)) keys.add(url.hostname + url.pathname);
+  }
+  return keys.size === 1 ? [...keys][0] : '';
+}
+
 function buildDailyPromptCandidate(item) {
   if (!item || typeof item !== "object") return null;
 
@@ -595,6 +621,12 @@ function buildDailyPromptCandidate(item) {
   const radarSummary = item.details?.sourceKind === 'radar-official' && !articleEvidence?.excerpt;
   const radarMedia = item.details?.sourceKind === 'radar-media';
   const factualContentHtml = stableContentHtml.replace(/<img\b[^>]*>|<video\b[^>]*>[\s\S]*?<\/video>/gi, '');
+  const sharedArticle = sourceType === 'socialMedia' || /^https?:\/\/t\.me\//i.test(item.url)
+    ? sharedArticleKey(stableContentHtml) : '';
+  // A link preview and a reaction alone are not independent reporting.
+  if (sourceType === 'socialMedia' && sharedArticle && !articleEvidence?.excerpt &&
+      (item.title || '').trim().length < 10 &&
+      stripHtml(factualContentHtml.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, '')).trim().length < 10) return null;
   const plainTextContent = truncatePromptText(articleEvidence?.excerpt || stripHtml(factualContentHtml) || item.description,
     articleEvidence?.excerpt ? 1600 : item.details?.radarScore ? 900 : 500);
   let itemText = "";
@@ -606,7 +638,7 @@ function buildDailyPromptCandidate(item) {
       const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
       itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
       if (radarMedia) {
-        itemText += "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。";
+        itemText += "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。报道日期不等于实验或上线日期。对比实验写清谁评谁、比的是什么，不把偏好比例当准确率。";
       } else if (radarSummary) {
         itemText += "\nEvidence Scope: 仅有官方摘要，非全文。只写摘要明示的动作与限制，不推断审批条件、适用范围或效果。";
       }
@@ -635,6 +667,11 @@ function buildDailyPromptCandidate(item) {
   }
 
   if (!itemText) return null;
+
+  const signal = dailySignalTime(item);
+  if (signal < Date.parse(item.published_date)) {
+    itemText += '\nEarlier post/discussion: ' + new Date(signal).toISOString() + ' (引用或讨论时间；Published 是收录或转发时间，都不是功能生效时间)';
+  }
 
   if (articleEvidence?.excerpt) {
     itemText += `\nOriginal Article Title: ${articleEvidence.title}`;
@@ -681,6 +718,7 @@ function buildDailyPromptCandidate(item) {
     source: item.source,
     url: item.url,
     publisherKey: getDailyPublisherKey(item),
+    sharedArticle,
     radarScore: item.details?.radarScore || 0,
     radarChangelog: item.details?.sourceKind === 'radar-official' &&
       /^https:\/\/(?:blog\.github\.com|github\.blog)\/changelog\//i.test(item.url),
@@ -717,6 +755,7 @@ function isDuplicateDailyPromptCandidate(candidate, selectedCandidates) {
   const candidateEventKey = getCandidateEventKey(candidate);
 
   return selectedCandidates.some((existingCandidate) => {
+    if (candidate.sharedArticle && candidate.sharedArticle === existingCandidate.sharedArticle) return true;
     const existingUrlKey = normalizeReplayUrl(existingCandidate?.url);
     if (candidateUrlKey && existingUrlKey && candidateUrlKey === existingUrlKey) {
       return true;
@@ -776,6 +815,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   const referenceTime = Math.max(...Object.values(allUnifiedData || {}).flat()
     .filter((item) => item?.type !== 'project' && !item?.details?.radarScore)
     .map((item) => Date.parse(item?.published_date)).filter(Number.isFinite));
+  // A stale cache or one future-dated feed item must not set the clock for every story.
+  const editorialTime = options.now ?? Date.now();
   const knownCreatorFingerprints = new Set(Object.values(allUnifiedData || {}).flat()
     .filter((item) => getDailyPublisherKey(item) === 'creators:qiaomu-guizang')
     .map(dailySocialContentFingerprint).filter(Boolean));
@@ -817,7 +858,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       }
       const telegramImage = extractTelegramDailyImageCandidate(item);
       if (telegramImage) telegramImageCandidates.push(telegramImage);
-      candidate.editorialPriority = getDailyEditorialPriority(candidate, referenceTime);
+      candidate.editorialPriority = getDailyEditorialPriority(candidate, editorialTime);
       candidate.score = scoreDailyPromptCandidate(candidate);
 
       if (!buckets.has(candidate.sourceType)) {

@@ -17,6 +17,7 @@ const FEEDS = [
   { name: 'ChatGPT Release Notes', url: CHATGPT_NOTES, path: /^help\.openai\.com\/en\/articles\/6825453-chatgpt-release-notes$/ },
   { name: 'The Verge', url: 'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml', path: /^www\.theverge\.com\//, atom: true, media: true },
   { name: 'TechCrunch', url: 'https://techcrunch.com/category/artificial-intelligence/feed/', path: /^techcrunch\.com\/\d{4}\/\d{2}\/\d{2}\//, media: true },
+  { name: 'The Decoder', url: 'https://the-decoder.com/feed/', path: /^the-decoder\.com\/[a-z0-9-]+$/, media: true },
 ];
 const HOUR = 3600000;
 
@@ -76,7 +77,7 @@ function fromFeed(xml, feed, keys, now) {
     if (!keys.has(key) || !feed.path.test(key) || !Number.isFinite(published) ||
         published > now || now - published > 48 * HOUR) return [];
     const title = stripHtml(item.title);
-    const html = item.description.replace(/<p>\s*The post <a\b[\s\S]*$/i, '');
+    const html = item.description.replace(/<p>\s*The (?:post|article) <a\b[\s\S]*$/i, '');
     const description = stripHtml(html.replace(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi, '')
       .replace(/<(?:img|video)\b[^>]*>/gi, '')).replace(/(?:\[…\]|…)\s*Read the full story.*$/i, '').slice(0, 900);
     if (!title || description.length < 70 || description === title) return [];
@@ -93,6 +94,11 @@ function fromFeed(xml, feed, keys, now) {
 function utility(item) {
   const text = item.title + ' ' + item.description;
   if (!/\b(?:AI|agents?|ChatGPT|Codex|Gemini|Claude|Copilot|LLMs?|models?|GPT|machine learning|generative|DeepSeek)\b/i.test(text)) return 0;
+  // Within the same publisher prefer a measured human comparison over a generic announcement.
+  if (/\b(?:study|experiment|testing|evaluation)\b/i.test(text) &&
+      /\b(?:human|humans|manually|by hand)\b/i.test(text) &&
+      /\d(?:\.\d+)?\s*(?:%|percent\b)/i.test(text) &&
+      /\b(?:preferred|lost to|outperformed|misclassified|false positives?|rated)\b/i.test(text)) return 4;
   if (/\b(?:now (?:lets?|available|supports?|free)|you can now|rolling out|rolls out|deprecat\w*|retiring|generally available|can now|early access|experimental preview)\b/i.test(text)) return 3;
   if (/\b(?:launch\w*|preview|introduc\w+|built with|code review|open[- ](?:weight|source)|decision model|agentic|new model|brings|now in|released?)\b/i.test(text)) return 2;
   return /\b(?:outage|benchmark|study|findings|researchers|measured|study shows)\b/i.test(text) ? 1 : 0;

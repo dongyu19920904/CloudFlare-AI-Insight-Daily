@@ -59,6 +59,25 @@ test('radar can only discover an original; URLs, copy and timestamps come from t
   assert.equal((await replay({ index: [stories[1]], rss: [stories[0]], wrong:true })).items.length, 0);
 });
 
+test('independent media: prefer a measured comparison, remove the RSS footer and keep attribution', async () => {
+  const a = candidate('https://the-decoder.com/ai-caption-test/', 'How humans judge AI captions',
+    'In a blind study, human judges preferred short captions 61 percent of the time. AI judges preferred puns.<p>The article <a href="/">Duplicated title</a> appeared first on The Decoder.</p>');
+  const b = candidate('https://the-decoder.com/ai-vision/', 'Company rolls out AI model',
+    'The company released its new model for a group of designers who work with images and video.');
+  const { items, calls } = await replay({ index: [b, a], rss: [b, a] });
+  assert.deepEqual(calls.filter(x=>x.includes('decoder')), ['https://the-decoder.com/feed/']);
+  assert.deepEqual(items.map(i=>i.url), [a.url]);
+  assert.equal(items[0].details.sourceKind, 'radar-media');
+  assert.doesNotMatch(items[0].description, /Duplicated|appeared first|invented/);
+  assert.match(buildDailyPromptSelection({ news: items }, {}, {now}).selectedContentItems[0], /媒体报道，非官方声明/);
+  const other = { ...a, url: 'https://the-decoder.com.example.org/ai-caption-test/' };
+  assert.equal((await replay({index:[other],rss:[other]})).calls.length, 2);
+  for (const bad of [{...a,date:''}, {...a,date:new Date(now-49*3600000).toUTCString()}, {...a,description:'AI'}, other]) {
+    assert.equal((await replay({index:[a],rss:[bad],wrong:true})).items.length,0);
+  }
+  assert.equal((await replay({index:[a],rss:[a],previous:[a]})).items.length,0);
+});
+
 test('Workers fetch never follows a redirect or accepts a 302 body as radar data', async () => {
   const calls = [];
   const { items, stats } = await loadDailyRadar([], [], { now, fetchImpl: async (url, options) => {
