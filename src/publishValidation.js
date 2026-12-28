@@ -301,6 +301,9 @@ function isWelfareContext(context) {
     text = text.slice(0, start) + label + text.slice(end);
   }
   text = text.replace(/https?:\/\/[^\s<>"'，。！？；、]+/gi, " ");
+  // “结束了无限免费” contains 限免 but reports loss of access, not a giveaway.
+  // Remove only that exact reversal; other promotions in the same story still count.
+  text = text.replace(/(?:结束|取消|停止|不再提供|告别)(?:了)?(?:原有的?)?无限免费/g, '改为计量');
   return /薅羊毛|羊毛|福利|优惠|限免|白嫖|折扣|兑换|代金券|免费额度|限时免费|注册送|\b(?:coupons?|promo(?:s|tion(?:s|al)?)?|discount(?:s|ed|ing)?|freebies?)\b|(?<![\w-])free\b|\bcredits?\b(?![ -]+assignment\b)/i.test(text);
 }
 

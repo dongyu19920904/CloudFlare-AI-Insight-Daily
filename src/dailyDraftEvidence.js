@@ -21,6 +21,24 @@ function readerLead(item, url) {
       '**先找入口，别急着升级线上服务。** ' + lib[1] + ' **' + lib[2] + '** [新增了 ' + hook[1] + ' 支持](' + url +
       ') 🔌。版本说明列出 \x60' + hook[2] + '\x60 和 **' + hook[3] + '**。不妨先在测试项目里查这个方法。找得到入口，不等于已有接口都能直接用。'];
   }
+  // Keep both sides of a metering change. The fee and entitlement cannot
+  // be reconstructed from a headline. Use only features named on each side.
+  if (/^Source: Android Authority$/m.test(item) && /^Evidence Scope: 媒体报道/m.test(item) &&
+      url.startsWith('https://www.androidauthority.com/') && /\bending unlimited free access\b/i.test(evidence)) {
+    const device = item.match(/^News Title: ([A-Za-z0-9][\w -]{1,30}) ends unlimited free\b/m)?.[1];
+    const lists = evidence.match(/(?:^|\. )([\w, ]+) now count against a usage allowance, though ([\w, ]+) stay free\./i);
+    const tasks = { 'basic questions':'基础问答', translation:'翻译', 'audio summaries':'音频摘要',
+      alarms:'闹钟', timers:'计时器', music:'音乐播放', reminders:'提醒' };
+    const names = chunk => chunk.toLowerCase().split(/,\s*(?:and )?| and /).map(s=>tasks[s.trim()]).filter(Boolean);
+    if (device && lists) {
+      const charged = names(lists[1]), free = names(lists[2]);
+      if (charged.length >= 2 && free.length >= 2 && !charged.some(x=>free.includes(x))) {
+        return [device + ' 哪些操作开始计量，哪些还免费？',
+          '**变的是不限量。** 据 Android Authority 报道，' + device + ' 的[' + charged.slice(0,2).join('和') +
+          '开始计入用量](' + url + ')。**' + free.slice(0,2).join('和') + '**仍然免费 ⏱️。不妨回想昨天用得最多的三个动作。如果主要靠它做前一组的事，就先查**用量上限**。'];
+      }
+    }
+  }
   if (!label) return null;
   const reply = evidence.match(/\btest on some ([A-Za-z][\w .-]{1,26}) accounts to help us catch account farms and people who resell access\b/i);
   if (reply && /^Evidence Scope: 当事人回应/m.test(item) &&

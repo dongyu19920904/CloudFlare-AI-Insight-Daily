@@ -169,6 +169,19 @@ test('product post supports deployment, not extra invitation terms or an inferre
   assert.equal(scopeDailyClaims(draft,[src.replace('deploy apps','deploy apps from menu')]),draft);
 });
 
+test('metered functions do not imply that every owner must subscribe',()=>{
+  const url='https://www.androidauthority.com/device-123/';
+  const source='News Title: Example 2 ends unlimited free AI features\nSource: Android Authority\nUrl: '+url+
+    '\nContent Summary: Example is ending unlimited free access. Basic questions, translation, and audio summaries now count against a usage allowance, though alarms, timers, and music stay free.\nEvidence Scope: 媒体报道，须署名。';
+  const raw='## 今日焦点 TOP 10\n\n### 1. Example 2 必须月付\n\n**结束了无限免费。** [说明]('+url+')。';
+  const review=item=>reviewDailyDraft(raw,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const out=review(source);
+  assert.match(out,/基础问答和翻译开始计入用量/);
+  assert.match(out,/闹钟和计时器/);
+  assert.doesNotMatch(out,/必须月付/);
+  assert.equal(review(source.replace('stay free','also cost money')),raw);
+});
+
 test('a paraphrase is not a verbatim quote and a media excerpt cannot rule out an official response',()=>{
   const sources=['Url: https://linux.do/t/topic/123\nContent Summary: 帧数偏差±0.4秒',
     'Url: https://example.org/film\nContent Summary: An AI error was edited out of one shot.\nEvidence Scope: 媒体报道，非官方声明。'];

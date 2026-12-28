@@ -336,6 +336,12 @@ test('reader updates need the dated publisher text, not a teaser, a launch rumou
   const loss=update('Rabbit R1 ends free AI features, and owners now need a plan',body,mobile,3,'mobile');
   assert.equal(loss[0].url,mobile);
   const detailed=update('Rabbit R1 ends free AI features, pay $20 or use your API key',body+' Old price: $20.',mobile,3,'mobile')[0];
+  const flagged=lead=>validateDailyPublication({summaryText:'功能变化',pageMarkdown:
+    '## **今日焦点 TOP 1**\n\n### 1. R1 基础问答开始计量\n\n**'+lead+'。** [计量说明]('+mobile+')。\n\n## 其他\n'
+  }).issues.some(issue=>issue.includes('welfare/freebie'));
+  assert.equal(flagged('R1 Rebirth 更新结束了无限免费 AI 功能'),false);
+  assert.equal(flagged('R1 限免三天'),true);
+  assert.equal(flagged('结束了无限免费，另送免费额度'),true);
   assert.match(detailed.title,/ends unlimited free AI/);
   assert.match(detailed.description,/usage allowance.*stay free/);
   assert.doesNotMatch(detailed.title+detailed.description,/\$20/);
