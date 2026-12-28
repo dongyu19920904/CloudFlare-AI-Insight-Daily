@@ -38,6 +38,16 @@ function readerLead(item, url) {
       url + ')。代理运行在 **' + remote[2] + '** 上 ☁️。先给页面写上版本号。改一个数字再部署，换台设备打开，看到的是哪一版？',
       remote[1] + ' 支持从 ' + remote[2] + ' 远程代理直接部署。先用一个带版本号的测试页试试。'];
   }
+  // In a forum comparison, attach a duration error to the operation it was
+  // measured on. Segment length and an edit missing its cut are different facts.
+  const timing = evidence.match(/\b([A-Za-z][\w.-]{1,22} \d+\.\d+)（[^（）]{1,28}最长 (\d+)s）\s*PS：视频修改[^。]{1,35}?帧数偏差\s*±([\d.]+)秒（[^）]{0,45}对不齐/);
+  if (timing && url.startsWith('https://linux.do/t/topic/') && evidence.includes('内部使用效果标注') &&
+      evidence.includes('单段上限 ' + timing[2] + ' 秒') && /^\d+\.\d{1,3}$/.test(timing[3])) {
+    return [timing[1] + ' 只改画面，怎么连时长也变了？',
+      '**改完画面，别忘了看时长。** LINUX DO 一位用户[整理了视频修改时的偏差](' + url +
+      ')。按这份内部记录，' + timing[1] + ' 单段上限 **' + timing[2] + ' 秒**。作者说，镜头改完，时长可能相差 **±' +
+      timing[3] + ' 秒** 🎬。不妨把两版放上同一条时间线，看看动作在哪一帧开始错位。这是个人经验，不是官方规格。'];
+  }
   // One-line library release notes document a new API, not a safe upgrade path.
   const hook = evidence.match(/^(?:✨\s*)?Add ([\w.-]{2,20}) support with ([A-Za-z_]\w{1,30}\.\w{2,30}\(\)) and ([\w.-]{2,30})\.$/);
   const lib = item.match(/^News Title: ([\w.-]+) (v?\d+(?:\.\d+){1,3}) 版本说明$/m);
@@ -278,12 +288,12 @@ function compactProse(section) {
             /如果|除非|只要|因为|虽然|即使|只有|假如|一旦|不但/.test(sentence)) return sentence;
         return sentence
           .replace(/(《[^》\n]{4,65}》)在 ([^，\n]{1,24}) 上线后，(?=片中)/g,'$1已在 $2 上线。')
-          .replace(/(搜索和读取|读取和搜索) ([\w.-]+(?:、[\w.\p{Script=Han}-]+){3,10})等平台内容/u,'$1多个平台的内容。包括 $2 等')
+          .replace(/(搜索和读取|读取和搜索|读取并搜索) ([\w.-]+(?:、[\w.\p{Script=Han}-]+){3,10})等平台(?:的(公开))?内容/u,'$1多个平台的$3内容。包括 $2 等')
           .replace(/(动作序列、地图)，以及可在/g,'$1。还能生成可在')
           .replace(/(输出 [\w +.或-]+ 格式)，可直接/g,'$1。可直接')
-          .replace(/(来源是 @\w+)：在指令末尾加一句，要求/g,'$1。在指令末尾加一句，要求')
+          .replace(/(来源是 @\w+)：(?=在(?:提示词|指令)末尾)/g,'$1。')
           .replace(/：(?=他在|她在|在实现)/g,'。')
-          .replace(/，(?=比如|原因是画面|这类代理|描述写明|结尾连同|作者整理了|从中可以|人类评委|据作者说|作者估计|闹钟|这次更新|这项变化|其中一|适合|对比时|也可以用|同时配套|最后用|再用|软件工程里|他还|她还|其中还|作者还|目前只|该项目|这一功能|该功能|该版本|用户还可|这意味着|这也是|后者|前者|两者|它还|他认为|他担心|她担心|它能|该工具|但目前|团队还|目前仍|目前处于|开发者可|普通用户|该测试|有用户)/g,'。')
+          .replace(/，(?=比如|[A-Z][a-z]{2,15} 随后|原因是画面|这类代理|描述写明|结尾连同|作者整理了|从中可以|人类评委|据作者说|作者估计|闹钟|这次更新|这项变化|其中一|适合|对比时|也可以用|同时配套|最后用|再用|软件工程里|他还|她还|其中还|作者还|目前只|该项目|这一功能|该功能|该版本|用户还可|这意味着|这也是|后者|前者|两者|它还|他认为|他担心|她担心|它能|该工具|但目前|团队还|目前仍|目前处于|开发者可|普通用户|该测试|有用户)/g,'。')
           .replace(/(插件)，支持/g, '$1。插件支持')
           .replace(/(格式|文件|JSON)，专为/g, '$1。它专为')
           .replace(/(读取和搜索) ([\w]+、[\w、]+)等平台内容/, '$1多个平台的内容。覆盖 $2 等平台');
@@ -307,13 +317,39 @@ export function scopeDailyClaims(markdown, items) {
       return section.split(/(?=^### )/m).map(block => {
         const links = extractDailyMarkdownLinks(block);
         const description = links.length === 1 && sources.get(links[0].url)?.match(/^Description: (.+)$/m)?.[1];
+        // If the model expands a repository anchor into its whole description,
+        // keep the repository as the link and move the sentence back into prose.
+        if (description && links[0].url.startsWith('https://github.com/')) {
+          const repo = links[0].url.split('/').at(-1);
+          block = block.replace(/(^|[。\n ])\[([\w.-]+)( [^\n[\]]{12,})\]\((https:\/\/github\.com\/[\w.-]+\/[\w.-]+)\)/g,
+            (m,before,name,action,href) => repo === name && links[0].url === href
+              ? before + '[' + name + '](' + href + ')' + action : m);
+          // Stars Today is a count, not a rank. A conversion format isn't a guarantee.
+          block = block.replace(/，是(?:本日|今日)(?:日榜)?增量最高的 AI 项目(?=。)/g,'');
+          if (!/表格|公式|多栏/.test(description)) {
+            block = block.replace(/，针对表格、公式和多栏排版保留结构，/g,'。');
+          }
+        }
         if (!description || !/零\s*API\s*费用/i.test(description) || /API\s*Key|密钥|免申请/i.test(description)) return block;
         // "No API fees" says nothing about authentication or platform count.
         return block.replace(/一个 CLI 接入[一二三四五六七八九十\d]+个平台，不用申请 API Key。/, '用一个 CLI 查多个平台。')
           .replace(/，(?:不用|无需|不需要)(?:申请|提供)?(?:各平台的)?\s*API\s*Key(?=。)/gi,'')
           .replace(/零\s*API\s*费用搜索[一二三四五六七八九十\d]+个平台/g, '用一条命令搜索多个平台')
-          .replace(/^(### [^\n]+? CLI 读)全平台(?=，)/m,'$1多个平台')
+          .replace(/^(### [^\n]+?CLI )((?:读[取]?|接入|搜索))(?:(?:[一二三四五六七八九十\d]+个?)|全)平台(?=，|$)/m,'$1$2多个平台')
           .replace(/、但不想逐个申请接口权限的开发者/, '的开发者');
+      }).join('');
+    }
+    // A copied feed excerpt cut mid-word is not an image caption.
+    if (/^##[^\n]*社媒精选/.test(section)) {
+      return section.split(/(?=^### )/m).map(block => {
+        const title = block.match(/^### ([^*\[\]<>"\n]{5,42})$/m)?.[1];
+        const links = extractDailyMarkdownLinks(block);
+        const source = links.length === 1 && sources.get(links[0].url);
+        if (!title || !source) return block;
+        const feed = source.match(/^Content: (.+)$/m)?.[1];
+        return block.replace(/^!\[([^\]\n]{45,65})\]\((https:\/\/\S+) "\1"\)$/gm,
+          (m, label, url) => feed?.startsWith(label) && feed.length > label.length && !/[。！？]$/.test(label)
+            ? '![' + title + '](' + url + ' "' + title + '")' : m);
       }).join('');
     }
     const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
@@ -326,6 +362,9 @@ export function scopeDailyClaims(markdown, items) {
       const source = sources.get(links[0].url);
       if (!source) return block;
       if (product) {
+        if (/^Date scope: .*观点不是法律结论/m.test(source) && /担心模型开发和调试工作受到类似限制/.test(summary(source)) && /查看商品选项遭拒/.test(summary(source))) {
+          return block.replace(/^### [^\n]{0,35}拒绝帮[^\n]{0,10}开发竞品[^\n]*$/m, '### 浏览器助手拒绝查商品，开发者担心下一个是写代码');
+        }
         if (!/^Evidence Scope: 产品团队原文/m.test(source)) return block;
         const evidence = summary(source);
         if (!evidence || /invite|invitation|interface|button|menu|click|export|邀请|界面|按钮|菜单|导出/i.test(evidence)) return block;

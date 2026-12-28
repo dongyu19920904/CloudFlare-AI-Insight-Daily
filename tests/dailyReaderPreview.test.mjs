@@ -7,6 +7,31 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('an edit is not concatenation; do not import other operations or assume a platform count from a sample',()=>{
+  const post='https://linux.do/t/topic/52';
+  const ev='Url: '+post+'\nContent Summary: 内部使用效果标注 Nova 2.0（日常单镜，最长 9s） PS：视频修改几何偏移、帧数偏差±0.3秒（画面对不齐） 单段上限 9 秒，需要拼接。';
+  const review=item=>reviewDailyDraft('## 今日焦点 TOP 10\n\n### 1. 拼接时的偏差\n\n[记录]('+post+')。',{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(review(ev),/Nova 2.0.*\n\n.*9 秒.*±0.3 秒/);
+  assert.doesNotMatch(review(ev),/拼接时/);
+  assert.match(review(ev.replace('9 秒','15 秒')),/拼接时/);
+  const git='https://github.com/test/repo';
+  const project='Url: '+git+'\nDescription: 搜索几个平台，一个 CLI，零 API 费用。';
+  const doc='## 开源 TOP 项目\n\n### test/repo：一个 CLI 读取七平台，零 API 费用\n\n[repo 通过一条命令查看不同平台发布的内容]('+git+')，是本日日榜增量最高的 AI 项目。';
+  const fixed=scopeDailyClaims(doc,[project]);
+  assert.doesNotMatch(fixed,/七平台|增量最高/);
+  assert.ok(fixed.includes('[repo]('+git+') 通过一条命令'));
+  assert.equal(scopeDailyClaims(doc,[]),doc);
+});
+
+test('only replace a cut-off social caption that repeats the start of its own post',()=>{
+  const url='https://example.org/post';
+  const excerpt='读者在评论里分享这样一个故事'.repeat(4);
+  const item='Url: '+url+'\nContent: '+excerpt+'，后来他们在周末一起看了那场比赛。';
+  const doc='## 社媒精选\n\n### 和父亲一起看的比赛\n\n[读者来信]('+url+')。\n\n!['+excerpt+'](https://example.org/photo.jpg "'+excerpt+'")';
+  assert.equal(scopeDailyClaims(doc,[item]),doc.replaceAll(excerpt,'和父亲一起看的比赛'));
+  assert.equal(scopeDailyClaims(doc,[item.replace(excerpt,'不同来源')]),doc);
+});
+
 test('long independent clauses shorten without changing the cited title or image',()=>{
   const body='[作者为什么选择做这款能代替人类检查表格数据的工具](https://example.org/post)，这类代理会把两个单元格的差异写成一份有原文页码和修改时间的明细给用户查看对照。';
   const page='## 社媒精选\n### 两张表\n\n'+body+'\n\n!'+body+'\n\n虽然'+body;
