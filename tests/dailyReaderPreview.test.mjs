@@ -7,6 +7,145 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('a declared concern about a second activity must not become a second refusal in either section',()=>{
+  const url='https://example.org/opinion';
+  const s='Url: '+url+'\nContent Summary: 查看商品选项遭拒，也担心模型开发和调试工作受到类似限制。\nDate scope: 观点不是法律结论。';
+  for (const heading of ['产品与功能更新','行业变化与个人影响']) {
+    const doc='## '+heading+'\n\n### 编程助手拒绝帮查竞品，作者质疑\n\n[个人记录]('+url+')。';
+    assert.match(scopeDailyClaims(doc,[s]),/拒绝查商品/);
+    assert.equal(scopeDailyClaims(doc,[s.replace('担心','未提及')]),doc);
+  }
+});
+
+test('user reports in TOP keep original quotes; paraphrases and truncated captions are not quotes',()=>{
+  const url='https://x.com/teacher/status/17';
+  const text='有人问到为什么把检查放到交付前'.repeat(3);
+  const claim='把最后才做的步骤分到前面的每一步去做。';
+  const doc='## 今日焦点\n\n### 1. 从第一步就检查\n\n[作者]('+url+')说：**"'+claim+'"**\n\n!['+text+'](https://example.org/source.png "'+text+'")';
+  const item='socialMedia Post by 作者\nUrl: '+url+'\nContent: '+text+'，我要举例。';
+  const revised=scopeDailyClaims(doc,[item]);
+  assert.match(revised,/大意是/);
+  assert.match(revised,/!\[从第一步就检查\]/);
+  assert.ok(scopeDailyClaims(doc,[item+claim]).includes('**"'+claim+'"**'));
+  assert.equal(scopeDailyClaims(revised,[item]),revised);
+});
+
+test('a release about conversation summaries must be an actual release with a matching version',()=>{
+  const u='https://github.com/demo/example/releases/tag/v1.2';
+  const s='News Title: Example v1.2 版本说明\nSource: GitHub Releases\nUrl: '+u+'\nContent Summary: Long chats keep their first message when summarized, and forks preserve the rewritten history.\nEvidence Scope: 只谈该版本。';
+  const doc='## 今日焦点\n\n### 1. 变化\n\n[更新记录]('+u+')。';
+  const edit=item=>reviewDailyDraft(doc,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(edit(s),/首条消息/);
+  assert.equal(edit(s.replace('Example v1.2','Example v1.3')),doc);
+  assert.equal(edit(s.replace('keep','might keep')),doc);
+});
+
+test('use the same trending record for project claims, example, citation and star counts',()=>{
+  const url='https://github.com/org/cli';
+  const item='Project Name: cli\nSource: GitHub Trending Daily\nUrl: '+url+'\nOwner: org\nStars Today: 12\nTotal Stars: 345\nDescription: 读取并搜索 X、Reddit、YouTube——一个 CLI，零 API 费用。';
+  const story='## 开源 TOP 项目\n\n### org/cli：能读七大平台\n\n[cli]('+url+') 不需要各平台的 API 密钥。';
+  const img='\n\n![原配图](https://example.com/photo.jpg)\n\n---\n';
+  const fixed=scopeDailyClaims(story+img,[item]);
+  assert.ok(fixed.includes(url)&&fixed.endsWith(img));
+  assert.doesNotMatch(fixed,/七大|密钥/);
+  assert.match(fixed,/X.*Reddit.*12 星.*345 星/);
+  assert.equal(scopeDailyClaims(fixed,[item]),fixed);
+  for(const broken of ['Owner: org','Total Stars: 345','Project Name: cli','Stars Today: 12']) {
+    assert.doesNotMatch(scopeDailyClaims(story,[item.replace(broken,'')]),/同一个词/);
+  }
+});
+test('publication date cannot establish the day a scene was edited',()=>{
+  const item='Url: https://example.org/edit\nContent Summary: The service quietly edited a scene.\nEvidence Scope: 媒体报道。';
+  const doc='## 今日焦点\n\n### 1. 新片\n\n**上线五天后，片段已被替换。** [对比](https://example.org/edit)。';
+  assert.equal(scopeDailyClaims(doc,[item]),doc.replace('上线五天后，',''));
+  assert.equal(scopeDailyClaims(doc,[item.replace('a scene','a scene 5 days later')]),doc);
+});
+
+test('an edit is not concatenation; do not import other operations or assume a platform count from a sample',()=>{
+  const post='https://linux.do/t/topic/52';
+  const ev='Url: '+post+'\nContent Summary: 内部使用效果标注 Nova 2.0（日常单镜，最长 9s） PS：视频修改几何偏移、帧数偏差±0.3秒（画面对不齐） 单段上限 9 秒，需要拼接。';
+  const review=item=>reviewDailyDraft('## 今日焦点 TOP 10\n\n### 1. 拼接时的偏差\n\n[记录]('+post+')。',{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(review(ev),/Nova 2.0.*\n\n.*9 秒.*±0.3 秒/);
+  assert.doesNotMatch(review(ev),/拼接时/);
+  assert.match(review(ev.replace('9 秒','15 秒')),/拼接时/);
+  const git='https://github.com/test/repo';
+  const project='Url: '+git+'\nDescription: 搜索几个平台，一个 CLI，零 API 费用。';
+  const doc='## 开源 TOP 项目\n\n### test/repo：一个 CLI 读取七平台，零 API 费用\n\n[repo 通过一条命令查看不同平台发布的内容]('+git+')，是本日日榜增量最高的 AI 项目。';
+  const fixed=scopeDailyClaims(doc,[project]);
+  assert.doesNotMatch(fixed,/七平台|增量最高/);
+  assert.ok(fixed.includes('[repo]('+git+') 通过一条命令'));
+  assert.equal(scopeDailyClaims(doc,[]),doc);
+});
+
+test('only replace a cut-off social caption that repeats the start of its own post',()=>{
+  const url='https://example.org/post';
+  const excerpt='读者在评论里分享这样一个故事'.repeat(4);
+  const item='Url: '+url+'\nContent: '+excerpt+'，后来他们在周末一起看了那场比赛。';
+  const doc='## 社媒精选\n\n### 和父亲一起看的比赛\n\n[读者来信]('+url+')。\n\n!['+excerpt+'](https://example.org/photo.jpg "'+excerpt+'")';
+  assert.equal(scopeDailyClaims(doc,[item]),doc.replaceAll(excerpt,'和父亲一起看的比赛'));
+  assert.equal(scopeDailyClaims(doc,[item.replace(excerpt,'不同来源')]),doc);
+});
+
+test('long independent clauses shorten without changing the cited title or image',()=>{
+  const body='[作者为什么选择做这款能代替人类检查表格数据的工具](https://example.org/post)，这类代理会把两个单元格的差异写成一份有原文页码和修改时间的明细给用户查看对照。';
+  const page='## 社媒精选\n### 两张表\n\n'+body+'\n\n!'+body+'\n\n虽然'+body;
+  assert.equal(scopeDailyClaims(page,[]),page.replace('，这类代理','。这类代理'));
+});
+
+test('a separately generated summary cannot invent job titles or dates for the final three verified leads',()=>{
+  const list=['Editor','Creator','Console'].map((app,n)=>'Source: @team\nUrl: https://x.com/team/status/34'+n+
+    '\nContent Summary: All '+app+' users can now deploy their apps straight from their remote agents hosted on Cloud One!\nEvidence Scope: 产品团队原文。');
+  const plan={topCandidateItems:list,dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}};
+  const old='## 今日摘要\n\n\x60\x60\x60\n厂商员工上周推出功能。\n没发表官方声明。\n先看第 7 条。\n\x60\x60\x60\n\n';
+  const top='## 今日焦点 TOP 10\n\n'+[0,1,2].map(i=>'### '+(i+1)+'. 工具\n\n[试试](https://x.com/team/status/34'+i+')。\n\n').join('');
+  const draft=reviewDailyDraft(old+top,plan);
+  const revised=scopeDailyClaims(draft,list);
+  assert.ok(revised.startsWith('## 今日摘要\n\n\x60\x60\x60\nEditor 支持'));
+  assert.deepEqual(revised.split('\x60\x60\x60')[1].trim().split('\n').map(s=>s.split(' ')[0]),['Editor','Creator','Console']);
+  assert.equal(scopeDailyClaims(revised,list),revised);
+  assert.equal(scopeDailyClaims(draft,list.slice(0,2)),draft);
+  assert.equal(scopeDailyClaims(draft.replace('推出功能','[推出功能](https://example.org/s)'),list),draft.replace('推出功能','[推出功能](https://example.org/s)'));
+});
+
+test('judging a sample is not a universal win rate; require the comparison in the same study',()=>{
+  const link='https://the-decoder.com/sample/';
+  const source='Source: The Decoder\nUrl: '+link+'\nContent Summary: In a Group study, Example lost to human finalists in The New Yorker\'s cartoon caption contest 60 percent of the time. AI fell short on brevity and clarity. When A and B did the judging, though, they often preferred AI-written captions.\nEvidence Scope: 媒体报道。';
+  const draft='## 今日焦点\n\n### 1. 比赛\n\n[研究]('+link+')。';
+  const result=item=>reviewDailyDraft(draft,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(result(source),/Example 对上人类决赛选手，\*\*60% 的场次\*\*输了/);
+  assert.equal(result(source.replace('often preferred','rarely preferred')),draft);
+  const line='[开源工具](https://github.com/demo/demo) 专门处理长文档中的目录层级和复杂表格，输出 Markdown 或 JSON 格式，可直接接入 Agentic 工作流。';
+  const long=line.replace('长文档','有几十页的多语言长文档');
+  const doc='## 开源 TOP\n\n### 示例\n\n'+long+'\n\n假如'+long+'\n\n'+line;
+  assert.equal(scopeDailyClaims(doc,[]),doc.replace('格式，可直接','格式。可直接'));
+});
+
+test('an edit is not a press statement: scope both the lead and the independent summary, without touching quotes',()=>{
+  const url='https://example.org/montage';
+  const item='News Title: Flix quietly edits a clip\nUrl: '+url+'\nContent Summary: Flix quietly edited an AI scene.\nEvidence Scope: 媒体报道，非官方声明。';
+  const body='## 今日摘要\n\n~~~\nFlix 换了一段画面，没有发官方声明，导演谈了创作。\nOther 公司没有发官方声明。\nFlix 称“没有发官方声明”。\n~~~\n\n## 今日焦点\n\n### 1. 画面\n\n[报道]('+url+')。画面换了，没有**发布官方声明**。\n\n## 相关问题\n\nFlix 没有发官方声明。';
+  const revised=scopeDailyClaims(body,[item]);
+  assert.equal(revised,body.replace('，没有发官方声明，','，').replace('，没有**发布官方声明**',''));
+  assert.equal(scopeDailyClaims(revised,[item]),revised);
+  assert.equal(scopeDailyClaims(body,[item.replace('an AI scene','an AI scene without a statement')]),body);
+  assert.equal(scopeDailyClaims(body,[item.replace(url,url+'2')]),body);
+});
+
+test('contrast recommendations and deployment tests require a complete attributed source, not just a matching title',()=>{
+  const base='https://x.com/tools/status/345';
+  const item='Source: @tools\nUrl: '+base+'\nContent Summary: All Editor users can now deploy their apps straight from their remote agents hosted on Cloud One!\nEvidence Scope: 产品团队原文。';
+  const make=(src,url)=>reviewDailyDraft('## 今日焦点 TOP 10\n\n### 1. 测试\n\n**发布了。** [操作]('+url+')。在控制台检查部署选项里是否出现 **Cloud 代理**入口。\n\n![图](https://example.org/p.jpg)',{topCandidateItems:[src],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const remote=make(item,base);
+  assert.match(remote,/所有 Editor 用户.*Cloud One.*改一个数字/);
+  assert.doesNotMatch(remote,/控制台/);
+  assert.match(remote,/!\[图\]/);
+  for (const other of [item.replace('All ','Some '),item.replace('@tools','@unrelated')]) assert.match(make(other,base),/控制台/);
+  const url='https://example.org/model';
+  const api='Source: 报社\nUrl: '+url+'\nContent Summary: Xlab K2 模型 API 正式上线开放平台，支持 3 档推理强度（slow、normal 和 max）。官方表示，max 档位可能会过度思考，推荐默认使用 slow 或 normal。\nEvidence Scope: 媒体报道。';
+  assert.match(make(api,url),/Xlab K2 有 3 档.*\n\n.*slow 或 normal.*各花了几秒/);
+  assert.doesNotMatch(make(api.replace('3 档','4 档'),url),/各花了几秒/);
+});
+
 const now = Date.parse('2026-12-28T08:59:52Z');
 test('different Jike bylines can coexist, but missing identities, reposts and same bylines stay out', () => {
   const post=(author,id,title,body) => 'socialMedia Post by '+author+'\nTitle: '+title+'\nUrl: https://m.okjike.com/originalPosts/'+id+'\nContent: '+body;
@@ -169,6 +308,42 @@ test('product post supports deployment, not extra invitation terms or an inferre
   assert.equal(scopeDailyClaims(draft,[src.replace('deploy apps','deploy apps from menu')]),draft);
 });
 
+test('metered functions do not imply that every owner must subscribe',()=>{
+  const url='https://www.androidauthority.com/device-123/';
+  const source='News Title: Example 2 ends unlimited free AI features\nSource: Android Authority\nUrl: '+url+
+    '\nContent Summary: Example is ending unlimited free access. Basic questions, translation, and audio summaries now count against a usage allowance, though alarms, timers, and music stay free.\nEvidence Scope: 媒体报道，须署名。';
+  const raw='## 今日焦点 TOP 10\n\n### 1. Example 2 必须月付\n\n**结束了无限免费。** [说明]('+url+')。';
+  const review=item=>reviewDailyDraft(raw,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const out=review(source);
+  assert.match(out,/基础问答和翻译开始计入用量/);
+  assert.match(out,/闹钟和计时器/);
+  assert.doesNotMatch(out,/必须月付/);
+  assert.equal(review(source.replace('stay free','also cost money')),raw);
+});
+
+test('a paraphrase is not a verbatim quote and a media excerpt cannot rule out an official response',()=>{
+  const sources=['Url: https://linux.do/t/topic/123\nContent Summary: 帧数偏差±0.4秒',
+    'Url: https://example.org/film\nContent Summary: An AI error was edited out of one shot.\nEvidence Scope: 媒体报道，非官方声明。'];
+  const raw='## 今日焦点\n### 1. 节奏\n[体验](https://linux.do/t/topic/123)提到画面偏移，并自述"官方允许帧数偏差±0.4秒"。\n### 2. 场景\n[剪辑](https://example.org/film)改了一处。报道来自媒体，Netflix 未**发布官方说明**。';
+  const out=scopeDailyClaims(raw,sources);
+  assert.match(out,/作者估计时长可能相差/);
+  assert.doesNotMatch(out,/据作者说|发布官方说明|自述"/);
+  assert.equal(scopeDailyClaims(out,sources),out);
+});
+
+test('a short release note is not a verified installation recipe and never guarantees compatibility',()=>{
+  const url='https://github.com/fastapi/fastapi/releases/tag/0.169.0';
+  const note='News Title: FastAPI 0.169.0 版本说明\nSource: GitHub Releases\nUrl: '+url+
+    '\nContent Summary: ✨ Add MCP support with app.mcp() and FastMCP.\nEvidence Scope: 只谈该版本。';
+  const story='## 今日焦点 TOP 10\n\n### 1. FastAPI\n\n**只需升级。** [发布说明]('+url+')。其他现有路由不受影响。';
+  const review=(s,item)=>reviewDailyDraft(s,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const fixed=review(story,note);
+  assert.match(fixed,/app\.mcp\(\)/);
+  assert.doesNotMatch(fixed,/只需升级|路由不受影响|pip install/);
+  assert.equal(review(fixed,note),fixed);
+  assert.equal(review(story,note.replace('Add MCP','Do not add MCP')),story);
+});
+
 test('a refusal is not an offer; select a different published writing exercise with a newly verified subscription', async () => {
   const incident='https://www.v2ex.com/t/1267891', study='https://example.org/study';
   const src=['News Title: Codex: 无法显示此回复，网络安全请求\nUrl: '+incident+'\nContent Summary: 每次都要新开对话。',
@@ -184,6 +359,22 @@ test('a refusal is not an offer; select a different published writing exercise w
     return Response.json({data:{slug:product.url.split('/').at(-1),title:{'zh-CN':product.name},is_sold_out:false,
       skus:[{is_active:true,is_sold_out:false,stock_status:'in_stock'}]}});
   };
+  // Dec 28 raw generation changed the version punctuation inside a URL.
+  // The study disappeared from the source join and the unused Go renewal was never checked.
+  const cited='https://the-decoder.com/ai-models-think-gpt-6-2-astra-is-hilarious-humans-dont/';
+  const bad=cited.replace('6-2','6.2');
+  const items=[src[0],src[1].replace(study,cited)];
+  const repair=(markdown,list=items)=>reviewDailyDraft(markdown,{topCandidateItems:list,
+    dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const broken=draft.replace(study,bad)+'\n\n![caption]('+bad+')';
+  assert.equal((await loadDailyFaqSceneContext(broken,items,ctx,{verifyDelivery:true,fetchImpl})).scene,undefined);
+  const repaired=repair(broken);
+  assert.equal(repaired,broken.replace('('+bad+')','('+cited+')'));
+  assert.equal(repair(repaired),repaired);
+  const verified=await loadDailyFaqSceneContext(repaired,items,ctx,{verifyDelivery:true,fetchImpl});
+  assert.equal(verified.scene.product.url,products[2].url);
+  assert.equal(repair(broken.replaceAll('the-decoder.com','example.net')),broken.replaceAll('the-decoder.com','example.net'));
+  assert.equal(repair(broken,items.concat('Url: '+bad)),broken);
   const load=(items,context=ctx)=>loadDailyFaqSceneContext(draft,items,context,{verifyDelivery:true,fetchImpl});
   const selected=await load(src);
   assert.equal(selected.scene?.product.url,products[2].url);

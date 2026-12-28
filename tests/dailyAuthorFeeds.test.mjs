@@ -149,8 +149,13 @@ test('both prefetch paths share only the optional key; KV failures are non-fatal
   const kv = {get: key => store.get(key), put: (key, value) => store.set(key,value)};
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:false,errors:[]});
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:true,errors:[]});
-  // Two briefing feeds only in this cached prefetch; the second run uses KV.
-  assert.equal(calls.mock.callCount(),10);
+  // Only the cached prefetch reads the three extra outlets; no second fetch on a KV hit.
+  assert.equal(calls.mock.callCount(),13);
+  for (const url of ['https://www.androidauthority.com/feed/',
+    'https://api.github.com/repos/openclaw/openclaw/releases?per_page=3',
+    'https://api.github.com/repos/fastapi/fastapi/releases?per_page=3']) {
+    assert.equal(calls.mock.calls.filter(c=>c.arguments[0]===url).length,1);
+  }
   assert.equal(calls.mock.calls.filter(c => c.arguments[0] === 'https://status.claude.com/api/v2/incidents.json').length,1);
   assert.equal(calls.mock.calls.filter(c => c.arguments[0] === 'https://www.ithome.com/rss/').length,1);
   assert.deepEqual(JSON.parse(store.get(day+'-daily-authors')).items,[tibo]);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeProductNews, productNews, releaseEntries } from '../src/dailyProductSignals.js';
-import { fetchDailyAuthors, actionableIncidents, taskComparisons } from '../src/dailyAuthorFeeds.js';
+import { fetchDailyAuthors, actionableIncidents, taskComparisons, readerUpdates } from '../src/dailyAuthorFeeds.js';
 import { buildDailyPromptSelection, getDailyPublisherKey, normalizeReplayUrl } from '../src/dailyPromptSelection.js';
 import { getDailyPromptPlan, buildDailyGenerationPromptInput } from '../src/dailyGenerationPromptInput.js';
 import { loadDailyRadar, radarCoverage } from '../src/dailyRadar.js';
@@ -268,7 +268,7 @@ test('a damaged optional briefing does not hide other news or create a fetch in 
     return new Response('');
   });
   await fetchDailyAuthors(now);
-  assert.ok(calls.every(url=>!/status.claude.com|ithome.com/.test(url)));
+  assert.ok(calls.every(url=>!/status.claude.com|ithome.com|androidauthority.com|openclaw|fastapi/.test(url)));
   const pack=await fetchDailyAuthors(now,{includeBriefing:true});
   assert.deepEqual(pack.errors.sort(),['claude-status','it-comparison']);
   assert.deepEqual(mergeProductNews([news(1)],pack,[],[],now).news,[news(1)]);
@@ -312,6 +312,78 @@ test('unchanged, edited or missing evidence cannot prove a better automatic edit
   assert.equal(check(draft(revised),revised,true).status,'not-proven');
   assert.equal(check(draft(revised),revised).status,'editorial-review-required');
   assert.ok(check(draft(revised).split('## AI趣闻')[0],revised).unresolved.includes('missing-fun'));
+});
+
+
+test('reader updates need the dated publisher text, not a teaser, a launch rumour or a freebie',()=>{
+  const it='https://www.ithome.com/1/048/778.htm';
+  const title='月之暗面 Kimi K3.2 Flash 模型 API 上线，支持 5 档推理强度';
+  const desc='月之暗面今日宣布，Kimi K3.2 Flash 模型 API 正式上线 Kimi 开放平台，支持 5 档推理强度（low、medium、high、xhigh 和 max）。推荐默认使用 medium 或 high，仅在复杂任务中使用 xhigh 或 max。';
+  const update=(heading=title,text=desc,url=it,h=2,outlet='ithome')=>readerUpdates(
+    '<rss><channel><item><title>'+heading+'</title><link>'+url+'</link><pubDate>'+ago(h)+'</pubDate><description>'+text+'</description></item></channel></rss>',outlet,now);
+  const hit=update();
+  assert.equal(hit[0].url,it);
+  assert.match(top(productNews(hit,[],now))[0],/媒体报道，须署名/);
+  const launch=productNews(hit,[],now);
+  assert.equal(top(launch.concat(productNews([deploy],[],now)))[0].includes(it),true);
+  assert.equal(top([{...launch[0],published_date:ago(24)}]).length,0);
+  const many=select(launch.concat(Array.from({length:16},(_,i)=>news(i))));
+  assert.match(buildDailyGenerationPromptInput(many.selectedContentItems,many.dailyFunContentItems),/交稿顺序核对/);
+  for(const bad of [update('被曝'+title),update(title,title),update(title,desc,it+'?ref=1'),
+    update(title,desc,it,24),update(title,desc,it,-1),update(title,'这只是网友猜测。'.repeat(13))])assert.deepEqual(bad,[]);
+  const mobile='https://www.androidauthority.com/rabbit-r1-free-ai-features-subscription-3750135/';
+  const body='Rabbit has released its R1 Rebirth update, ending unlimited free access to the device’s AI features. Translation and audio summaries now count against a usage allowance, though alarms and timers stay free.';
+  const loss=update('Rabbit R1 ends free AI features, and owners now need a plan',body,mobile,3,'mobile');
+  assert.equal(loss[0].url,mobile);
+  const detailed=update('Rabbit R1 ends free AI features, pay $20 or use your API key',body+' Old price: $20.',mobile,3,'mobile')[0];
+  const flagged=lead=>validateDailyPublication({summaryText:'功能变化',pageMarkdown:
+    '## **今日焦点 TOP 1**\n\n### 1. R1 基础问答开始计量\n\n**'+lead+'。** [计量说明]('+mobile+')。\n\n## 其他\n'
+  }).issues.some(issue=>issue.includes('welfare/freebie'));
+  assert.equal(flagged('R1 Rebirth 更新结束了无限免费 AI 功能'),false);
+  assert.equal(flagged('R1 限免三天'),true);
+  assert.equal(flagged('结束了无限免费，另送免费额度'),true);
+  assert.match(detailed.title,/ends unlimited free AI/);
+  assert.match(detailed.description,/usage allowance.*stay free/);
+  assert.doesNotMatch(detailed.title+detailed.description,/\$20/);
+  assert.ok(top(productNews(loss,[],now))[0].includes(mobile));
+  assert.equal(top(productNews([{...loss[0],description:body+' A promo code gives a discount.'}],[],now)).length,0);
+  assert.deepEqual(productNews(loss,[{url:mobile}],now),[]);
+});
+
+test('only the actual OpenClaw / FastAPI release changes qualify, not a quote in the next patch',()=>{
+  const check=(name,tag,body)=>releaseEntries(name,[{...release,tag_name:tag,prerelease:false,
+    html_url:'https://github.com/'+name+'/releases/tag/'+tag,body}],now);
+  const change='- ✨ Add MCP support with app.mcp() and FastMCP. PR #16000 by @author';
+  assert.deepEqual(check('fastapi/fastapi','0.169.1','> '+change+'\n- Fix a typo in the HTTP client documentation.'),[]);
+  assert.equal(check('fastapi/fastapi','0.169.0',change)[0].description,'✨ Add MCP support with app.mcp() and FastMCP.');
+  const chat='Long chats keep their first message when summarized, and forks preserve the rewritten history.';
+  assert.equal(check('openclaw/openclaw','v2026.12.22',chat+' (#100)')[0].description,chat);
+});
+
+test('radar uses the dated original, spends one AIbase detail request and ignores speculative first rows',async()=>{
+  const cn='https://www.aibase.com/zh/news/123', tr='https://www.techradar.com/entertainment/film/ai-scene';
+  const title='Gemini 新增文档导出支持';
+  const article={Id:123,title,addtime:ago(2),summary:'用户可以在对话中选择文档，再通过菜单导出到云端。'.repeat(5)};
+  const frame=JSON.stringify([1,JSON.stringify([{article}])]);
+  const run=async (withTr=true,h=2)=>{
+    const calls=[];
+    const urls=[cn+'4',cn,...(withTr?[tr]:[])];
+    const result=await loadDailyRadar([],[],{now,fetchImpl:async u=>{
+      calls.push(u);
+      if(u==='https://www.aibase.com/zh/news')return new Response('<a href="/news/1234"><h3>被曝测试新功能</h3></a><a href="/news/123"><h3>'+title+'</h3></a>');
+      if(u===cn)return new Response('<link rel="canonical" href="'+cn+'"><h1>'+title+'</h1><script>self.__next_f.push('+frame+')</script>');
+      if(u==='https://www.techradar.com/feeds.xml')return new Response('<rss><channel><item><title>Netflix edited an AI hallucination out of a film</title><link>'+tr+'</link><pubDate>'+ago(h)+'</pubDate><description>'+
+        'An AI error has been removed from the sequence. The wagon driver faced the opposite way to the horse. '.repeat(4)+'</description></item></channel></rss>');
+      return Response.json({generated_at:ago(1),window_hours:24,total_items:urls.length,items:urls.map(url=>({url,primary_url:url}))});
+    }});
+    assert.deepEqual(calls.filter(u=>u.includes('www.aibase.com/zh/news/')),[cn]);
+    assert.ok(result.items.some(r=>r.url===cn));
+    assert.equal(calls.filter(u=>u.includes('techradar.com')).length,Number(withTr));
+    return result.items.some(r=>r.url===tr);
+  };
+  assert.equal(await run(),true);
+  assert.equal(await run(false),false);
+  assert.equal(await run(true,49),false);
 });
 
 test('a visual mishap can supply the fun desk, ordinary release copy cannot',()=>{

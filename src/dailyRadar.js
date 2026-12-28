@@ -19,6 +19,7 @@ const FEEDS = [
   { name: 'ChatGPT Release Notes', url: CHATGPT_NOTES, path: /^help\.openai\.com\/en\/articles\/6825453-chatgpt-release-notes$/ },
   { name: 'The Verge', url: 'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml', path: /^www\.theverge\.com\//, atom: true, media: true },
   { name: 'TechCrunch', url: 'https://techcrunch.com/category/artificial-intelligence/feed/', path: /^techcrunch\.com\/\d{4}\/\d{2}\/\d{2}\//, media: true },
+  { name: 'TechRadar', url: 'https://www.techradar.com/feeds.xml', path: /^www\.techradar\.com\/(?:ai-platforms-assistants|computing|entertainment|phones|pro)\/[\w/-]+$/, media: true },
   { name: 'The Decoder', url: 'https://the-decoder.com/feed/', path: /^the-decoder\.com\/[a-z0-9-]+$/, media: true },
   { name: 'WIRED', url: 'https://www.wired.com/feed/rss', path: /^www\.wired\.com\/story\/[a-z0-9-]+$/, media: true },
 ];
@@ -71,8 +72,22 @@ async function readAibase(keys, known, get, now, previous) {
   if (![...keys].some(key => /^www\.aibase\.com\/news\/\d+$/.test(key))) return null;
   const seen = new Set(known.map(item => storyKey(item.url)));
   const index = await get(AIBASE, 600000);
-  const match = [...index.matchAll(/<a\b[^>]*\bhref="\/(?:zh\/)?news\/(\d{1,10})"/gi)]
-    .find(([,id]) => keys.has('www.aibase.com/news/' + id) && !seen.has('www.aibase.com/news/' + id));
+  // Only one detail request: choose among the publisher's actual headlines first.
+  // Preserve index order on ties. A repeated or speculative lead cannot bury the next demo.
+  const candidates = [];
+  for (const anchor of index.matchAll(/<a\b[^>]*\bhref="\/(?:zh\/)?news\/(\d{1,10})"/gi)) {
+    const key = 'www.aibase.com/news/' + anchor[1];
+    if (!keys.has(key) || seen.has(key)) continue;
+    const snippet = index.slice(anchor.index + anchor[0].length,anchor.index + 1300).split(/<\/a>|<a\s/i)[0] || '';
+    const heading = stripHtml(snippet.match(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i)?.[1] || '').trim();
+    if (heading && (/被曝|曝光|传闻|疑似|网传|据传|或将|泄露|复盘/.test(heading) ||
+        known.some(other => isSameDailyPromptEventTitle(heading,other.title)) ||
+        previous.some(other => isSimilarReplayTitle(heading,other.title)))) continue;
+    const rank = /正式上线|开放|降价|取消|免费|新增|下线|支持|恢复|逐帧|教程|实测|体验|可直接|对比/.test(heading) ? 2
+      : /ChatGPT|Codex|Gemini|Claude|DeepSeek|Grok|推理|智能体|开源|模型|人工智能|AI\b/i.test(heading) ? 1 : 0;
+    candidates.push({ anchor, rank });
+  }
+  const match = candidates.sort((a,b)=>b.rank-a.rank)[0]?.anchor;
   if (!match) return null;
   const url = AIBASE + '/' + match[1];
   const html = await get(url, 800000);
@@ -140,6 +155,7 @@ function fromFeed(xml, feed, keys, now) {
     const description = stripHtml(html.replace(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi, '')
       .replace(/<(?:img|video)\b[^>]*>/gi, '')).replace(/(?:\[…\]|…)\s*Read the full story.*$/i, '').slice(0, 900);
     if (!title || description.length < 70 || description === title) return [];
+    if (feed.name === 'TechRadar' && (description.length < 240 || /sponsored|best deals|promo code|rumou?r|leak/i.test(title))) return [];
     const image = html.match(/<img\b[^>]*\bsrc="(https:\/\/(?:storage\.googleapis\.com\/gweb-uniblog-publish-prod|developer-blogs\.nvidia\.com\/wp-content\/uploads)\/[\w./-]+)"/i)?.[1];
     const content = image && !feed.media ? '<img src="' + image + '">' + description : description;
     return [{ id: key, type: 'news', title, description, source: feed.name, url: item.link,
@@ -153,6 +169,11 @@ function fromFeed(xml, feed, keys, now) {
 function utility(item) {
   const text = item.title + ' ' + item.description;
   if (!/\b(?:AI|agents?|ChatGPT|Codex|Gemini|Claude|Copilot|LLMs?|models?|GPT|machine learning|generative|DeepSeek)\b/i.test(text)) return 0;
+  // A change the reader can inspect: an edited result, or a documented hands-on test.
+  if (item.source === 'TechRadar' &&
+      (/\b(?:edited|removed|erased|fixed)\b/i.test(text) && /\b(?:AI error|AI hallucination|AI scene)\b/i.test(text) ||
+       /\b(?:I['’]ve been using|I tested|I used)\b/i.test(item.description) &&
+       /\b(?:tasks?|settings?|features?|ways|tips?)\b/i.test(text))) return 3;
   // A concrete, demonstrated output is stronger than a forecast in a headline.
   if (/\b(?:using|used|with)\s+(?:an?\s+)?(?:AI|ChatGPT|Gemini|Claude|Codex)\b/i.test(item.description) &&
       /\b(?:built|made|making|created|printed|designed|produced)\s+(?!it\b|a\s+(?:claim|prediction)\b)/i.test(item.description)) return 2;

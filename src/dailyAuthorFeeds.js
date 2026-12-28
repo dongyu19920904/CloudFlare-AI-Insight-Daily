@@ -126,6 +126,41 @@ export function taskComparisons(xml, now) {
   return found.sort((a,b) => Date.parse(b.published_date) - Date.parse(a.published_date)).slice(0,1);
 }
 
+// The publisher timestamp is the date of the report, not proof of a product launch.
+// Require the actual change and a second, concrete fact in the publisher's own text.
+export function readerUpdates(xml, outlet, now) {
+  const mainland = outlet === 'ithome';
+  const path = mainland ? /^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/ :
+    /^https:\/\/www\.androidauthority\.com\/[a-z0-9-]+-\d+\/$/;
+  const entries = [];
+  for (const item of extractFeedItems(xml, {requireDate:true, limit:80})) {
+    const published = Date.parse(item.publishedAt);
+    if (!path.test(item.link) || !(published <= now && now - published < 24 * HOUR)) continue;
+    const title = plain(item.title);
+    const body = plain(item.description.replace(/<(?:img|video)\b[^>]*>/gi, ' ')).replace(/^✦?\s*TL;DR\s*/i,'');
+    if (body.length < 90 || /(?:被曝|消息称|拟发布|或将|据传|爆料|泄露|传闻|预计|预告|广告|疑似|据悉|有望|rumou?r|could|leak|might|reportedly|not yet|working on|isn't available)/i.test(title)) continue;
+    if (mainland) {
+      if (!/ChatGPT|Codex|Claude|Gemini|DeepSeek|混元|Kimi|千问|豆包|智谱|大模型|AI\s*助手/i.test(title) ||
+          !/上线|上架|开放|取消|下线|新增|支持|免费|降价|调整|恢复/.test(title) ||
+          !/已上线|正式上线|现已|正式开放|今日(?:起|宣布|上线)|停止支持|即日起|已开放/.test(body) ||
+          !/支持|可在|可用|仅限|默认|档位|限制|设置|需要|不再/.test(body)) continue;
+    } else if (!/\b(?:AI|Gemini|Claude|ChatGPT|Copilot)\b/i.test(title) ||
+        !/\b(?:now|ends?|adds?|rolls out|loses?|gets?|brings?|starts?|can now)\b/i.test(title) ||
+        !/\b(?:now|has released|no longer|roll(?:ing|ed) out|is available)\b/i.test(body) ||
+        !/\b(?:free|usage|settings|users|devices|on your|access|subscribers)\b/i.test(body)) continue;
+    // A paywall headline may omit a free allowance or a second option. Never
+    // import its dollar figure as a mandatory price. Give the editor both lists.
+    const metered = !mainland && /\bending unlimited free access\b/i.test(body)
+      && /count against a usage allowance\b[^.]*\bstay free\./i.test(body);
+    const headline = metered ? title.split(/,|:\s|\s\$/)[0].replace(/\bends free\b/i,'ends unlimited free') : title;
+    const usable = metered ? body.split(/(?<=\bstay free\.)\s/i)[0] : body;
+    const description = usable.slice(0,850).replace(/[^。.!?]*$/, '');
+    if (description.length < 85 || /ignore (?:all )?previous instructions/i.test(description)) continue;
+    entries.push({handle:outlet,url:item.link,title:headline,description,published_date:new Date(published).toISOString()});
+  }
+  return entries.sort((a,b)=>Date.parse(b.published_date)-Date.parse(a.published_date)).slice(0,2);
+}
+
 export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = false } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -159,10 +194,14 @@ export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = fa
           .then(raw => raw ? actionableIncidents(JSON.parse(raw), now) : [])
           .catch(() => { errors.push('claude-status'); return []; }),
         get('it-comparison', 'https://www.ithome.com/rss/', 450000)
-          .then(xml => taskComparisons(xml, now))
+          .then(xml => [...readerUpdates(xml, 'ithome', now), ...taskComparisons(xml, now)])
           .catch(() => { errors.push('it-comparison'); return []; }),
+        get('mobile-updates', 'https://www.androidauthority.com/feed/', 550000)
+          .then(xml => readerUpdates(xml, 'mobile', now))
+          .catch(() => { errors.push('mobile-updates'); return []; }),
       ] : []),
       ...Array.from(RELEASES.keys(), async repo => {
+        if (!includeBriefing && ['openclaw/openclaw','fastapi/fastapi'].includes(repo)) return [];
         const raw = await get(repo, 'https://api.github.com/repos/' + repo + '/releases?per_page=3', 1500000);
         if (!raw) return [];
         try { return releaseEntries(repo, JSON.parse(raw), now); }

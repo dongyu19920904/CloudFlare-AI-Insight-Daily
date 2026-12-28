@@ -535,5 +535,16 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     ].join("\n"));
   }
 
+  // Keep the actual assignment visible after the long reserve and project lists.
+  // Use short source identifiers, not another copy of full stories or URLs.
+  if (topCandidateItems.length === DAILY_TOP_TARGET && topCandidateItems.some(item =>
+      /^Evidence Scope: (?:媒体报道，须署名|只谈该版本|预发布版)/m.test(item))) {
+    const list = topCandidateItems.map((item,i) => {
+      const title = item.match(/^(?:News Title|Title): (.+)$/m)?.[1] || item.match(/^Source: (.+)$/m)?.[1] || '';
+      return (i + 1) + ' ' + title.trim().slice(0,34);
+    });
+    promptParts.push('【交稿顺序核对，不输出此表】今日焦点按下面的编号一一对应。只可用去重备用替换弱项。后面“栏目新闻”不得替代任何一条，尤其是第十条。链接逐字复制同号 Url，不能把网址里的连字符改成小数点。\n' +
+      list.join('\n') + '\n把正文当作朋友刚发来的消息。每条只挑一件事讲，4 到 6 句，每句只说一个动作，控制在 15 到 30 字。不要列更新日志。链接不要复述标题。下笔前先想好读者拿什么试、怎么看出区别。对有争议的画面先讲画面，不猜官方有没有回应。');
+  }
   return promptParts.join("\n");
 }

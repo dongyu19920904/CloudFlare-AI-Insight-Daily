@@ -3,6 +3,7 @@ import { usageNote } from './dailyOpenAiNote.js';
 export const RELEASES = new Map([
   ['openai/codex', 'Codex CLI'], ['anthropics/claude-code', 'Claude Code'],
   ['deepseek-ai/deepseek-harness', 'DeepSeek Harness'],
+  ['openclaw/openclaw','OpenClaw'], ['fastapi/fastapi','FastAPI'],
 ]);
 export const PRODUCT_POSTS = new Map([
   ['_mohansolo', 'Antigravity'], ['antigravity', 'Antigravity'],
@@ -31,11 +32,16 @@ export function releaseEntries(repo, rows, now) {
     if (!row || row.draft !== false || typeof row.prerelease !== 'boolean' ||
         !current(row.published_at, now) || !isProductReleaseUrl(row.html_url) ||
         row.html_url !== 'https://github.com/' + repo + '/releases/tag/' + row.tag_name) continue;
-    const changes = String(row.body || '').split(/\r?\n/).map(line => line
+    // Boilerplate quoted above FastAPI release notes isn't a change in this version.
+    const extra = repo === 'openclaw/openclaw' || repo === 'fastapi/fastapi';
+    const changes = String(row.body || '').split(/\r?\n/).filter(line => !extra || !/^\s*>/.test(line)).map(line => line
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+      .replace(/\s*(?:\(#\d+\)|PR #\d+ by @|Thanks @).*$/, suffix => extra ? '' : suffix)
       .replace(/^[\s*#-]+/, '').replace(/[*\x60]/g, '').trim())
+      .filter(line => repo !== 'fastapi/fastapi' || /\b(?:MCP|agents?|LLMs?)\b/i.test(line))
       .filter(line => line.length >= 32 && !/^(?:chore|ci|docs|build|test|bump|deps|refactor)\b/i.test(line)
-        && /\b(?:add(?:ed|s)?|fix(?:es|ed)?|support(?:ed|s)?|enable[ds]?|introduc(?:e[ds]?|ing)|can now|allow(?:ed|s)?|now|improve[ds]?|restore[ds]?|prevent(?:ed|s)?)\b|新增|支持|修复/i.test(line));
+        && (/\b(?:add(?:ed|s)?|fix(?:es|ed)?|support(?:ed|s)?|enable[ds]?|introduc(?:e[ds]?|ing)|can now|allow(?:ed|s)?|now|improve[ds]?|restore[ds]?|prevent(?:ed|s)?)\b|新增|支持|修复/i.test(line) ||
+          (repo === 'openclaw/openclaw' && /\b(?:chats? (?:keep|can)|no longer interrupts)\b/i.test(line))));
     if (!changes.length) continue;
     const preview = row.prerelease || /(?:^|[.-])(?:rc|beta|alpha|preview|nightly)/i.test(row.tag_name);
     items.push({ handle: 'release', url: row.html_url, published_date: row.published_at,
@@ -49,6 +55,10 @@ function identify(item) {
   const { handle, url, title = '', description } = item;
   if (handle === 'status' && title && /^https:\/\/status\.claude\.com\/incidents\/[a-z0-9]{12}$/.test(url))
     return { kind: 'incident', title, source: 'Claude Status' };
+  if (handle === 'ithome' && title && /^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/.test(url))
+    return { kind: 'readerUpdate', title, source: 'IT之家' };
+  if (handle === 'mobile' && title && /^https:\/\/www\.androidauthority\.com\/[a-z0-9-]+-\d+\/$/.test(url))
+    return { kind: 'readerUpdate', title, source: 'Android Authority' };
   if (handle === 'benchmark' && title && /^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/.test(url))
     return { kind: 'comparison', title, source: 'IT之家' };
   if (handle === 'release') return isProductReleaseUrl(url) && title && { title, kind: 'release', source: 'GitHub Releases' };
@@ -99,7 +109,7 @@ export function productNews(items, previous = [], now = Date.now()) {
   for (const item of fresh) {
     const signal = identify(item);
     if (!signal) continue;
-    if (['incident', 'comparison', 'response'].includes(signal.kind) &&
+    if (['incident', 'comparison', 'response', 'readerUpdate'].includes(signal.kind) &&
         Date.parse(item.published_date) <= now - 24 * HOUR) continue;
     const event = productEventKey((signal.title || '') + ' ' + item.description);
     if (signal.kind === 'withdrawn') {
