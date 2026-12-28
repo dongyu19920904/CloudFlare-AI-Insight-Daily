@@ -7,6 +7,45 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('judging a sample is not a universal win rate; require the comparison in the same study',()=>{
+  const link='https://the-decoder.com/sample/';
+  const source='Source: The Decoder\nUrl: '+link+'\nContent Summary: In a Group study, Example lost to human finalists in The New Yorker\'s cartoon caption contest 60 percent of the time. AI fell short on brevity and clarity. When A and B did the judging, though, they often preferred AI-written captions.\nEvidence Scope: 媒体报道。';
+  const draft='## 今日焦点\n\n### 1. 比赛\n\n[研究]('+link+')。';
+  const result=item=>reviewDailyDraft(draft,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(result(source),/Example 对上人类决赛选手，\*\*60% 的场次\*\*输了/);
+  assert.equal(result(source.replace('often preferred','rarely preferred')),draft);
+  const line='[开源工具](https://github.com/demo/demo) 专门处理长文档中的目录层级和复杂表格，输出 Markdown 或 JSON 格式，可直接接入 Agentic 工作流。';
+  const long=line.replace('长文档','有几十页的多语言长文档');
+  const doc='## 开源 TOP\n\n### 示例\n\n'+long+'\n\n假如'+long+'\n\n'+line;
+  assert.equal(scopeDailyClaims(doc,[]),doc.replace('格式，可直接','格式。可直接'));
+});
+
+test('an edit is not a press statement: scope both the lead and the independent summary, without touching quotes',()=>{
+  const url='https://example.org/montage';
+  const item='News Title: Flix quietly edits a clip\nUrl: '+url+'\nContent Summary: Flix quietly edited an AI scene.\nEvidence Scope: 媒体报道，非官方声明。';
+  const body='## 今日摘要\n\n~~~\nFlix 换了一段画面，没有发官方声明，导演谈了创作。\nOther 公司没有发官方声明。\nFlix 称“没有发官方声明”。\n~~~\n\n## 今日焦点\n\n### 1. 画面\n\n[报道]('+url+')。画面换了，没有**发布官方声明**。\n\n## 相关问题\n\nFlix 没有发官方声明。';
+  const revised=scopeDailyClaims(body,[item]);
+  assert.equal(revised,body.replace('，没有发官方声明，','，').replace('，没有**发布官方声明**',''));
+  assert.equal(scopeDailyClaims(revised,[item]),revised);
+  assert.equal(scopeDailyClaims(body,[item.replace('an AI scene','an AI scene without a statement')]),body);
+  assert.equal(scopeDailyClaims(body,[item.replace(url,url+'2')]),body);
+});
+
+test('contrast recommendations and deployment tests require a complete attributed source, not just a matching title',()=>{
+  const base='https://x.com/tools/status/345';
+  const item='Source: @tools\nUrl: '+base+'\nContent Summary: All Editor users can now deploy their apps straight from their remote agents hosted on Cloud One!\nEvidence Scope: 产品团队原文。';
+  const make=(src,url)=>reviewDailyDraft('## 今日焦点 TOP 10\n\n### 1. 测试\n\n**发布了。** [操作]('+url+')。在控制台检查部署选项里是否出现 **Cloud 代理**入口。\n\n![图](https://example.org/p.jpg)',{topCandidateItems:[src],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const remote=make(item,base);
+  assert.match(remote,/所有 Editor 用户.*Cloud One.*改一个数字/);
+  assert.doesNotMatch(remote,/控制台/);
+  assert.match(remote,/!\[图\]/);
+  for (const other of [item.replace('All ','Some '),item.replace('@tools','@unrelated')]) assert.match(make(other,base),/控制台/);
+  const url='https://example.org/model';
+  const api='Source: 报社\nUrl: '+url+'\nContent Summary: Xlab K2 模型 API 正式上线开放平台，支持 3 档推理强度（slow、normal 和 max）。官方表示，max 档位可能会过度思考，推荐默认使用 slow 或 normal。\nEvidence Scope: 媒体报道。';
+  assert.match(make(api,url),/Xlab K2 有 3 档.*\n\n.*slow 或 normal.*各花了几秒/);
+  assert.doesNotMatch(make(api.replace('3 档','4 档'),url),/各花了几秒/);
+});
+
 const now = Date.parse('2026-12-28T08:59:52Z');
 test('different Jike bylines can coexist, but missing identities, reposts and same bylines stay out', () => {
   const post=(author,id,title,body) => 'socialMedia Post by '+author+'\nTitle: '+title+'\nUrl: https://m.okjike.com/originalPosts/'+id+'\nContent: '+body;
