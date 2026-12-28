@@ -148,10 +148,15 @@ export function normalizeDailyTopEvidenceLinkLabels(markdown) {
     const factLabel = String(item.title || "").replace(/\s+/g, " ").trim();
     if (!factLabel || !item.block.includes(originalLink)) continue;
     const cleanLabel = String(sourceLink.title || "").replace(/\*\*/g, "").trim();
-    const shouldUseFactLabel = (
-      isDailySourceTagLinkLabel(cleanLabel) ||
-      countDailyHighlightCharacters(cleanLabel) > 24
-    );
+    // Keep the verb in the sentence instead of replacing it with a noun headline.
+    const action = /^(整理|对照|列出|比较|测试|分享|实测|总结|展示)了(.+)$/u.exec(cleanLabel);
+    if (action && countDailyHighlightCharacters(cleanLabel) > 24 && countDailyHighlightCharacters(action[2]) <= 24) {
+      output = output.replace(item.block, () => item.block.replace(originalLink,
+        () => action[1] + '了[' + action[2].trim() + '](' + sourceLink.url + ')'));
+      continue;
+    }
+    const shouldUseFactLabel = isDailySourceTagLinkLabel(cleanLabel) ||
+      (countDailyHighlightCharacters(cleanLabel) > 24 && !action);
     if (!shouldUseFactLabel && cleanLabel === sourceLink.title) continue;
 
     const normalizedBlock = item.block.replace(

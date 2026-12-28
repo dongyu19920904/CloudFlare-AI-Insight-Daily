@@ -1,5 +1,6 @@
 import { stripHtml } from './helpers.js';
 import { dailyMediaSourceKey } from './dailySourceMedia.js';
+import { dailySignalTime } from './dailyEditorialSignals.js';
 
 function plain(value) {
   return stripHtml(String(value || '').replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ''))
@@ -61,12 +62,53 @@ async function readArticle(response) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
+// A roundup's timestamp and the HN submission date are not the publisher's.
+// Only explicit publication metadata is evidence. In particular, never use dateModified.
+function originalDate(html, url) {
+  const tags = [...html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').matchAll(/<(?:meta|link)\b[^>]*>/gi)]
+    .map(m => attrs(m[0]));
+  const canonical = tags.find(t => /\bcanonical\b/i.test(t.rel || ''))?.href;
+  if (canonical && dailyMediaSourceKey(new URL(canonical, url).href) !== dailyMediaSourceKey(url)) return;
+  const dates = tags.filter(t => t.property === 'article:published_time').map(t => t.content);
+  for (const script of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const obj = JSON.parse(script[1]);
+      for (const row of [].concat(obj?.['@graph'] || obj)) {
+        if (!/^(?:NewsArticle|Article|BlogPosting)$/.test(row?.['@type']) || !row.datePublished) continue;
+        if (typeof row.url === 'string' && dailyMediaSourceKey(new URL(row.url, url).href) !== dailyMediaSourceKey(url)) continue;
+        dates.push(row.datePublished);
+      }
+    } catch { /* Not every JSON-LD script describes an article. */ }
+  }
+  const times = dates.filter(d => /^\d{4}-\d\d-\d\d(?:$|T.+(?:Z|[+-]\d\d:\d\d)$)/.test(d))
+    .map(Date.parse).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : undefined;
+}
+
 export async function groundDailyNewsSources(data, preferredPromptItems = [], dependencies = {}) {
   const fetchImpl = dependencies.fetchImpl || fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), dependencies.deadlineMs ?? 12000);
   const preferred = new Set(preferredPromptItems.map(p => /^Url:\s*(\S+)/im.exec(p)?.[1]));
-  const thin = (data.news || []).filter(isDiscussionMetadataOnly);
+  const now = dependencies.now ?? Date.now();
+  const current = t => t <= now && now - t < 48 * 3600000;
+  const roundup = item => /SuperTechFans/i.test(item.source || '');
+  const keep = new Map(), thin = [];
+  for (const item of data.news || []) {
+    if (roundup(item)) {
+      if (!current(dailySignalTime(item))) continue;
+      const post = /^https:\/\/(?:x|twitter)\.com\/\w+\/status\/(\d{18,20})\b/i.exec(item.url);
+      if (post) {
+        const time = Number(BigInt(post[1]) >> 22n) + 1288834974657;
+        if (current(time)) keep.set(item, { ...item, published_date: new Date(time).toISOString() });
+        continue;
+      }
+      thin.push(item);
+      continue;
+    }
+    if (isDiscussionMetadataOnly(item)) thin.push(item);
+    else keep.set(item, item);
+  }
   const targets = [...thin].sort((a, b) => Number(preferred.has(b.url)) - Number(preferred.has(a.url))).slice(0, 6);
   const verified = new Map();
   const rows = [];
@@ -95,9 +137,23 @@ export async function groundDailyNewsSources(data, preferredPromptItems = [], de
           await response.body?.cancel();
           throw new Error(`article-http-${response.status}`);
         }
-        const evidence = extractDailyArticleEvidence(await readArticle(response), item.url);
+        const html = await readArticle(response);
+        let original = item;
+        if (roundup(item)) {
+          const time = originalDate(html, item.url);
+          if (!Number.isFinite(time)) throw new Error('missing-original-date');
+          row.published = new Date(time).toISOString();
+          if (!current(time)) throw new Error('outside-original-window');
+          original = { ...item, published_date: row.published };
+          if (!isDiscussionMetadataOnly(item)) {
+            verified.set(item, original);
+            row.status = 'dated';
+            return;
+          }
+        }
+        const evidence = extractDailyArticleEvidence(html, item.url);
         if (!evidence) throw new Error('no-article-evidence');
-        verified.set(item, { ...item, details: { ...item.details, articleEvidence: evidence } });
+        verified.set(item, { ...original, details: { ...item.details, articleEvidence: evidence } });
         row.status = 'grounded'; row.title = evidence.title; row.kind = evidence.kind;
         return;
       }
@@ -108,8 +164,7 @@ export async function groundDailyNewsSources(data, preferredPromptItems = [], de
     await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
       while (cursor < targets.length && !controller.signal.aborted) await process(targets[cursor++]);
     }));
-    const news = (data.news || []).filter(item => !isDiscussionMetadataOnly(item) || verified.has(item))
-      .map(item => verified.get(item) || item);
-    return { data: { ...data, news }, rows, requests, grounded: verified.size, replaced: thin.length - verified.size };
+    const news = (data.news || []).map(item => keep.get(item) || verified.get(item)).filter(Boolean);
+    return { data: { ...data, news }, rows, requests, grounded: verified.size, replaced: (data.news || []).length - news.length };
   } finally { clearTimeout(timer); }
 }

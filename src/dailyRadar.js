@@ -253,12 +253,12 @@ export async function loadDailyRadar(existing, previous = [], {
   }
   // Only read article paths from the matching publisher feed, never a URL supplied by the index.
   const readers = items.filter(item =>
-    /^https:\/\/(?:techcrunch\.com\/\d{4}\/\d{2}\/\d{2}|developer\.nvidia\.com\/blog|www\.theverge\.com\/[\w-]+\/\d+)\/[\w-]+\/?$/.test(item.url));
+    /^https:\/\/(?:techcrunch\.com\/\d{4}\/\d{2}\/\d{2}|developer\.nvidia\.com\/blog|www\.theverge\.com\/[\w-]+\/\d+|www\.wired\.com\/story)\/[\w-]+\/?$/.test(item.url));
   stats.articlesRead = 0;
   await Promise.all(readers.map(async item => {
     if (signal.aborted) return;
     try {
-      const html = await get(item.url, 850000);
+      const html = await get(item.url, item.url.startsWith('https://www.wired.com/story/') ? 1500000 : 850000);
       const evidence = extractDailyArticleEvidence(html.replace(/<p\b[^>]*>Posts from this (?:topic|author) will be added[^<]*<\/p>/gi, ''), item.url);
       if (evidence?.kind !== 'article-excerpt' || !isSimilarReplayTitle(item.title, evidence.title)) return;
       const excerpt = [...new Set(evidence.excerpt.split('\n').filter(line => !/daily email digest|posts from this (topic|author)/i.test(line)))].join(' ');

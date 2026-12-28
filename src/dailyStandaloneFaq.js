@@ -26,6 +26,7 @@ export function matchesDailyFaqTopic(text, topic, product) {
 }
 
 export function getDailyFaqTheme(text) {
+  if (/标题|文案|配文|配字/.test(text) && /盲测|更喜欢|更吸引|哪一?版|更想点/.test(text)) return 'writing-vote';
   if (/skill|技能|工作流|(?:重复|反复|重新).*交代|反复配置/i.test(text)) return 'workflow';
   if (/额度|次数|用完|不够用|限额/.test(text)) return 'quota';
   if (/续费|到期|充值/.test(text)) return 'renewal';
@@ -291,7 +292,7 @@ export function normalizeStandaloneDailyFaqSection(markdown, sourceUrl, sourceTe
     if (visible.length < 80 || visible.length > 200 || /\n\s*\n/.test(answer) || !/^\*\*[^*\n]+\*\*/.test(answer)) return '';
     if (/准备比较当前公开|无法生成|请.*确认|系统指令|职权范围|无限(?:使用|额度)|保证|绝不|不限地区|国内(?:都|均|直接).*可用|售价|\d+\s*(?:元|美元|刀|次|额度)|封号率/.test(visible)) return '';
     if (/数据(?:本身)?(?:没有|未)加密/.test(visible)) return '';
-    if (/稳定账号|直接开始使用这项功能/.test(visible)) return '';
+    if (/稳定账号|直接开始使用这项功能|绕过(?:误判|拒答|审查|风控)|稳定跑这类任务/.test(visible)) return '';
     const productLabel = text.match(/\[([^\]]+)\]\(AIVORA_PRODUCT_URL\)/)?.[1] || '';
     if (sceneContext.delivery && (scene.useVerifiedCopy ||
         (productSlots && productLabel !== '爱窝啦·AI账号店的 ' + scene.product.name))) return '';

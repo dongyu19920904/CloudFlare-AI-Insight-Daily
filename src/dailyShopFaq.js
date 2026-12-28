@@ -283,7 +283,7 @@ function faqDeliveryText(visible, topic, question) {
 
 function eligibleProduct(topic, name, sourceText) {
   sourceText = positiveUseText(sourceText);
-  if (!matchesProductTopic(topic, name) || /激活|换号|Free|接码|邀请|镜像|\bKYC\b|身份认证|补差价/i.test(name)) return false;
+  if (!matchesProductTopic(topic, name) || /激活|无限助手|换号|Free|接码|邀请|镜像|\bKYC\b|身份认证|补差价/i.test(name)) return false;
   const edition = sourceText.match(/\b(?:Enterprise|Business|Team)\b|企业(?:版|套餐)|团队(?:版|套餐)/i)?.[0];
   if (edition && !new RegExp(edition, 'i').test(name)) return false;
   const apiUse = !/antigravity|反重力/i.test(sourceText) && /\bAPI\b|中转|接口|密钥|Coding\s*Plan/i.test(sourceText);
@@ -474,11 +474,18 @@ function selectProduct(topic, sourceText, products, recentFaqs) {
   return rankProducts(topic, sourceText, products, recentFaqs)[0];
 }
 
+// A writing comparison can suggest a reader exercise, not a model entitlement.
+function writingComparison(text) {
+  return /\bGPT[- ]?\d/i.test(text) && /caption|headline|配文|配字|标题/i.test(text) &&
+    /human|人类/i.test(text) && /judg|prefer|评委|偏好/i.test(text);
+}
+
 export async function loadDailyShopContext(selectedItems, { fetchImpl = fetch, timeoutMs = 5000 } = {}) {
   const sourceText = (selectedItems || []).join('\n');
   const visibleSourceText = sourceText.replace(/^Url:.*$/gmi, '');
   const candidateTopics = TOPICS.filter((topic) => topic.pattern.test(visibleSourceText) ||
-    (topic.name === 'ChatGPT' && visibleSourceText.split('\n').some(isSkydiveStory)));
+    (topic.name === 'ChatGPT' && (visibleSourceText.split('\n').some(isSkydiveStory) ||
+      (selectedItems || []).some(writingComparison))));
   const empty = {
     catalogUrl: '', topics: [], sourceText, sourceItems: selectedItems || [],
     candidateTopics: candidateTopics.map((topic) => topic.name),
@@ -924,6 +931,14 @@ function sceneFallback(scene, originalFaq) {
   const link = '[爱窝啦·AI账号店的 ' + label + '](' + product.url + ')';
   const source = '[当天的使用案例](' + sourceUrl + ')';
   const header = '## **❓ 相关问题**\n\n';
+  if (scene.writingTest) {
+    const renewal = /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' :
+      '如果你每天都用 ' + (/ChatGPT\s+Go\b/i.test(product.name) ? 'Go' : 'Plus') + ' 改稿，快到期时再看';
+    return header + '### ChatGPT 选的标题，读者就更想点吗？\n\n' +
+      '**让它写，别只让它当评委。** 看完[人和 AI 的评选对照](' + sourceUrl +
+      ')，不妨换个办法：你和 ChatGPT 各写一个标题，隐去作者，打乱顺序发给三位读者，问他们想点哪句、为什么。' +
+      renewal + link + '。';
+  }
   if (scene.miniMaxComparison) {
     const previous = scene.miniMaxComparison;
     return header + '### 想试 MiniMax 的编程工作流，一定要等 ' + scene.miniMaxModel + ' 吗？\n\n' +
@@ -1122,6 +1137,14 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
   const candidates = publishedSources.flatMap((evidence) => {
     const { title, text, sourceUrl } = evidence;
     const { visible, primary, tier } = verifyDelivery ? faqEvidence(title, text) : { visible: text.replace(/^Url:.*$/gmi, '') };
+    // Refusals describe an incident, not a reason to buy a different account or tool.
+    if (verifyDelivery && /无法显示此回复|网络安全请求|安全(?:审查|拦截|拒答)|无故拒答|拒答截断|trusted access for cyber/i.test(visible)) return [];
+    if (verifyDelivery && !tier && !/泄露|传闻|rumou?r|leaked/i.test(title) &&
+        writingComparison(title + ' ' + (text.match(/^Content(?: Summary)?: (.+)$/m)?.[1] || '')) &&
+        context.topics.includes('ChatGPT')) {
+      return [{ topic: 'ChatGPT', sourceUrl, sourceText: text, sourceKeys: evidence.keys,
+        writingTest: true, useText: 'ChatGPT 写作盲测', score: 0 }];
+    }
     if (verifyDelivery && (/\bSkydive\b/i.test(visible) || (skydiveDraft && cited(evidence)))) return [];
     // A changelog may mention Business for a second capability, or just a team
     // dinner. Scope the offer to an explicitly confirmed rollout, not that aside.
@@ -1178,6 +1201,12 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
       const named = new Set(products.map(({ url }) => url));
       products = products.concat((context.productUrls || []).filter(url => GEMINI_IOS_PLAN_PATH.test(url) && !named.has(url))
         .map(url => ({url, name: 'Gemini Pro iOS 充值'})));
+    }
+    if (candidate.writingTest) {
+      // Full-price and discounted renewals can have different URLs but solve the same need.
+      const renewal = name => /续费|充值/.test(name) && name.match(/ChatGPT\s+(Plus|Go)\b/i)?.[1].toLowerCase();
+      const seen = new Set(products.filter(p => recent.some(r => r.productUrls?.includes(p.url))).map(p => renewal(p.name)));
+      products = products.filter(({ name }) => renewal(name) && !seen.has(renewal(name)));
     }
     if (verifyDelivery) products = products.filter(({ url, name }) =>
       context.productUrls?.includes(url) && matchesDelivery(candidate, name));
@@ -1271,7 +1300,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const scene = await verifyScene(pick);
     if (!scene.product) return reject(scene.rejected);
     // For deliveries that are easily confused, do not let prose change the verified terms.
-    scene.useVerifiedCopy = Boolean(scene.tier) || scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
+    scene.useVerifiedCopy = Boolean(scene.tier) || scene.writingTest || scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
       (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText)));
     const fallback = sceneFallback(scene, originalFaq);
     const question = fallback.match(/^###\s+([^\r\n]+)/m)?.[1] || fallback.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1];

@@ -11,6 +11,19 @@ const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 function scopeNews(text, source) {
   const evidence = summary(source);
   if (!evidence) return text;
+  // Platform users can describe their own result, not establish a provider's SLA.
+  if (/^Url: https:\/\/(?:linux\.do\/t\/|(?:www\.)?v2ex\.com\/t\/|m\.okjike\.com\/originalPosts\/)/im.test(source)) {
+    if (/帧数偏差\s*±\d+(?:\.\d+)?\s*秒/.test(evidence)) {
+      text = text.replace(/^\*\*([^*\n]{1,24}?)\s*允许帧数偏差\s*(±\d+(?:\.\d+)?\s*秒)。\*\*/m,
+        '**作者提醒：$1 的时长偏差可能达到 $2。**')
+        .replace(/官方(?:\*\*)?允许帧数偏差(?:\*\*)?，/g, '');
+    }
+    if (/无法显示此回复|拒答|只有新开对话/.test(source)) {
+      text = text.replace(/^(### (?:\d+\.\s*)?)(?!用户|一位|有用户|发帖人)([^*\n]{1,40}拒绝[^*\n]{0,30}中断对话)$/m,'$1用户反馈：$2')
+        .replace(/^\*\*(?!用户|一位|有用户|发帖人)([^*\n]{1,40}(?:新开对话|另开窗口)[^*\n]{0,30})\*\*/m,
+        '**发帖人说，$1**').replace(/截图显示系统提示说明：[^。\n[\]]+。/g,'');
+    }
+  }
   if (/\bopen[- ]weight\b/i.test(evidence) && !/open[- ]source|开源/i.test(evidence)) {
     text = text.replace(/^(\*\*(?:国产)?)开源模型/gm, '$1开放权重模型');
   }
@@ -66,13 +79,22 @@ export function scopeDailyClaims(markdown, items) {
   const dates = new Set();
   const result = sections.map(section => {
     const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
-    if (!fun && !/^##[^\n]*今日焦点/.test(section)) return section;
+    const product = /^##[^\n]*产品与功能更新/.test(section);
+    if (!fun && !product && !/^##[^\n]*今日焦点/.test(section)) return section;
     return section.split(/(?=^###[ \t])/m).map(block => {
       if (!block.startsWith('###')) return block;
       const links = extractDailyMarkdownLinks(block);
       if (links.length !== 1) return block;
       const source = sources.get(links[0].url);
       if (!source) return block;
+      if (product) {
+        if (!/^Evidence Scope: 产品团队原文/m.test(source)) return block;
+        const evidence = summary(source);
+        if (!evidence || /invite|invitation|interface|button|menu|click|export|邀请|界面|按钮|菜单|导出/i.test(evidence)) return block;
+        return block.replace(/，不限邀请名额([。！])/g, '$1')
+          .replace(/，无需额外导出步骤。/g, '。')
+          .replace(/(?:部署|操作)入口在[^。[\]\n]{1,14}界面内。/g, '');
+      }
       const date = source.match(/^Published: (\d{4}-\d\d-\d\d)/m)?.[1];
       if (date && !fun) dates.add(date);
       const text = block.split(/\r?\n(?=!\[|<video|<img|---)/, 1)[0];

@@ -188,21 +188,29 @@ test('verified radar stories compete before the prompt fills; keep projects, fun
 
 test('a WIRED hands-on story needs a dated publisher match, not a radar blurb', async () => {
   const url='https://www.wired.com/story/print-at-home';
-  const load=async (age,slug='print-at-home',description='Using AI chatbots and 3D printers, people are making toys and other small objects at home.')=>{
+  const load=async (age,slug='print-at-home',description='Using AI chatbots and 3D printers, people are making toys and other small objects at home.',unavailable=false)=>{
     const calls=[];
     const {items}=await loadDailyRadar([],[],{now,fetchImpl:async target=>{
       calls.push(target);
       if (target===briefUrl) return new Response('',{status:503});
       if (target===dayUrl) return Response.json({window_hours:24,total_items:1,generated_at:new Date(now),items:[{url,title:'fake detail'}]});
+      if (target===url+'/') return unavailable ? new Response('',{status:503}) : new Response(
+        '<article><h1>Vibe Printing</h1><p>A parent designed a custom 3D keychain for every student in their child’s class instead of bringing candy to school.</p></article>');
       return new Response('<rss><channel><item><link>https://www.wired.com/story/'+slug+'/</link><title>Vibe Printing</title><pubDate>'+
         new Date(now-age*3600000).toUTCString()+'</pubDate><description>'+description+'</description></item></channel></rss>');
     }});
-    assert.deepEqual(calls.sort(),[briefUrl,dayUrl,'https://www.wired.com/feed/rss'].sort());
+    // The matched, dated RSS permalink (not the URL in the index) is the sole allowed article read.
+    const article = age===15 ? [url+'/'] : [];
+    assert.deepEqual(calls.sort(),[briefUrl,dayUrl,'https://www.wired.com/feed/rss',...article].sort());
     return items;
   };
   const items=await load(15);
   assert.equal(items.length,1);
   assert.equal(items[0].details.sourceKind,'radar-media');
+  assert.match(items[0].details.articleEvidence.excerpt,/keychain/);
+  const fallback = await load(15,undefined,undefined,true);
+  assert.match(fallback[0].description,/3D printers/);
+  assert.equal(fallback[0].details.articleEvidence,undefined);
   assert.doesNotMatch(items[0].description,/fake detail/);
   assert.equal((await load(49)).length,0);
   assert.equal((await load(12,'unrelated')).length,0);
