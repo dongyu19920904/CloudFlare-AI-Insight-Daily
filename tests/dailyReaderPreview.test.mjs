@@ -7,12 +7,27 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('reader sees an attributed forecast, not an announced obligation',()=>{
+  const s='socialMedia Post by @demo\nUrl: https://x.com/demo/status/1\nContent: At some point boards will require this.';
+  const md='## 行业变化与个人影响\n\n### 董事会将被迫给智能体开放数据\n\n[原帖](https://x.com/demo/status/1)是个人判断。';
+  const out=scopeDailyClaims(md,[s]);
+  assert.match(out,/### @demo 预测：董事会可能要给智能体开放数据/);
+  assert.equal(scopeDailyClaims(out,[s]),out);
+  assert.equal(scopeDailyClaims(md,[s.replace('At some point','Now')]),md);
+});
+
 test('a declared concern about a second activity must not become a second refusal in either section',()=>{
   const url='https://example.org/opinion';
   const s='Url: '+url+'\nContent Summary: 查看商品选项遭拒，也担心模型开发和调试工作受到类似限制。\nDate scope: 观点不是法律结论。';
   for (const heading of ['产品与功能更新','行业变化与个人影响']) {
     const doc='## '+heading+'\n\n### 编程助手拒绝帮查竞品，作者质疑\n\n[个人记录]('+url+')。';
     assert.match(scopeDailyClaims(doc,[s]),/拒绝查商品/);
+    const named=doc.replace('编程助手拒绝帮查竞品，作者质疑','Claude 编程助手拒绝部分请求，引发讨论')
+      .replace('[个人记录]','**助手拒绝帮查竞品，动机存疑。** [个人记录]')+'这是个人观点，具体受限范围和厂商规则尚无官方说明。';
+    const safe=scopeDailyClaims(named,[s]);
+    assert.doesNotMatch(safe,/Claude|拒绝帮查竞品|尚无官方说明/);
+    assert.match(safe,/这是个人观点。/);
+    assert.equal(scopeDailyClaims(safe,[s]),safe);
     assert.equal(scopeDailyClaims(doc,[s.replace('担心','未提及')]),doc);
   }
 });

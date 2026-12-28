@@ -535,16 +535,40 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     ].join("\n"));
   }
 
-  // Keep the actual assignment visible after the long reserve and project lists.
-  // Use short source identifiers, not another copy of full stories or URLs.
-  if (topCandidateItems.length === DAILY_TOP_TARGET && topCandidateItems.some(item =>
-      /^Evidence Scope: (?:媒体报道，须署名|只谈该版本|预发布版)/m.test(item))) {
+  // Ordinary feed days need a reader assignment too, even without a release or a radar match.
+  if (topCandidateItems.length === DAILY_TOP_TARGET) {
     const list = topCandidateItems.map((item,i) => {
       const title = item.match(/^(?:News Title|Title): (.+)$/m)?.[1] || item.match(/^Source: (.+)$/m)?.[1] || '';
-      return (i + 1) + ' ' + title.trim().slice(0,34);
+      const angle = readerAngle(item);
+      return (i + 1) + ' ' + title.trim().slice(0,34) + (angle ? '｜' + angle : '');
     });
     promptParts.push('【交稿顺序核对，不输出此表】今日焦点按下面的编号一一对应。只可用去重备用替换弱项。后面“栏目新闻”不得替代任何一条，尤其是第十条。链接逐字复制同号 Url，不能把网址里的连字符改成小数点。\n' +
-      list.join('\n') + '\n把正文当作朋友刚发来的消息。每条只挑一件事讲，4 到 6 句，每句只说一个动作，控制在 15 到 30 字。不要列更新日志。链接不要复述标题。下笔前先想好读者拿什么试、怎么看出区别。对有争议的画面先讲画面，不猜官方有没有回应。');
+      list.join('\n') + '\n竖线后是写作角度，不是事实，不能把它写进稿子。只从同号原文提取细节。替换选题就丢掉原角度。每条讲一件事，4 到 6 句，每句尽量 15 到 30 字。把最有意思的细节提前。读者练习写成建议，不冒充实测。少用问号，不列更新日志，链接不复述标题。证据不够就停在事实或局限，不用“建议关注”凑结尾。');
   }
   return promptParts.join("\n");
+}
+
+// Choose a question for the writer, never a canned headline or a product claim.
+// Only the actual source text counts; strip links, captions and boilerplate first.
+export function readerAngle(item) {
+  const body = promptItemEditorialData(item).plainText
+    .replace(/\[(?:图片|视频)[^\]]*\]|https?:\/\/\S+/g,' ').slice(0,720);
+  if (body.trim().length < 16) return '';
+  if (/解决了|排查|修复|故障|报错|卡顿|troubleshoot/i.test(body) &&
+      /原因|尝试|原来|发现|重现|步骤|修改|恢复|终于|确认/.test(body))
+    return '问题卡在哪一步，怎样才算恢复？个例不推广';
+  const lines = body.split(/[。！？\n]/);
+  if (lines.some(s => /收费|计费|费用|额度|限额|用量|定价|只算了|价格|成本|allowance|pricing/i.test(s) &&
+      /每(?:次|分钟|小时|天|月|周|年)|不含|只算|不包括|上限|没把|per |free|\d+\s*(?:元|块钱)/i.test(s)))
+    return '同一笔账，计的是什么，哪些没算？缺价格别补';
+  if (/支持|新增|开放|默认|可用|available|localized/i.test(body) &&
+      /界面|设置|菜单|按钮|开关|选项|切换|右键|快捷键|档位|settings|toggle/i.test(body))
+    return '用户眼前哪一步变了？未给入口就不写路径';
+  if (lines.some(s => /实测|测试了|评测|对比|对照|实验|benchmark|compared/i.test(s) &&
+      /差异|样本|速度|耗时|同一|相同|准确率|失败|反而|胜率|baseline|faster/i.test(s)))
+    return '放一起比的是什么？哪一个条件改变了结果';
+  if (/步骤|工作流|操作过程|制作流程|跑通|workflow/i.test(body) && !/下篇|下期|教程.{0,6}待/.test(body) &&
+      /上传|粘贴|导入|放入|输入|替换|转成|转换|生成|导出|export|upload/i.test(body))
+    return '跟着一份材料走：输入、关键动作、肉眼能检查的结果';
+  return '';
 }
