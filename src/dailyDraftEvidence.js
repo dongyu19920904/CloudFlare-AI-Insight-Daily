@@ -6,6 +6,56 @@ import { DAILY_OPEN_SOURCE_TARGET } from './dailyContentRules.js';
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 
+// Small copy desk for source types where paraphrasing can change the answer.
+// Only use a complete, cited fact pattern. Never invent steps to fill news slots.
+function readerLead(item, url) {
+  const evidence = summary(item);
+  const label = item.match(/^Source: (@?[\p{L}\d_]{1,30})$/mu)?.[1];
+  if (!url || !evidence || sourceUrl(item) !== url || !label) return null;
+  const reply = evidence.match(/\btest on some ([A-Za-z][\w .-]{1,26}) accounts to help us catch account farms and people who resell access\b/i);
+  if (reply && /^Evidence Scope: 当事人回应/m.test(item) &&
+      label.startsWith('@') && url.toLowerCase().startsWith('https://x.com/' + label.slice(1).toLowerCase() + '/status/') &&
+      /didn['’]t read your chats and we['’]ve turned off the test[.!]/i.test(evidence)) {
+    return [reply[1] + ' 测试读了聊天吗？当事人怎么说',
+      '**先分清查账号和读对话。** ' + label + ' 说，这次测试只涉及**部分账号**。目的是识别批量运营和转售访问权的行为。按他的说法，[测试没有读取聊天内容](' + url + ')，目前已**关停** 🔒。这句话说的是这次测试，不能拿它替其他功能下结论。'];
+  }
+  if (/^Evidence Scope: 媒体榜单/m.test(item) && /匿名盲测/.test(evidence) && /前端开发榜/.test(evidence)) {
+    const week = evidence.match(/Arena[^。]{0,45}第\s*(\d{1,2})\s*周/i);
+    const winner = evidence.match(/([\w.-]+(?: [\w.-]+){0,2}(?: \(\w+\))?) 以 (\d{3,4}) 分首秀即登顶综合榜\s*，并在前端开发榜以 (\d{3,4}) 分[^，。]{0,8}第一/);
+    if (week && winner && /分榜相互独立/.test(evidence)) {
+      return [winner[1] + ' 拿下双榜，做网页该看哪一列？',
+        '**先看你要交的活。** ' + label + ' 整理了[Arena 第 ' + week[1] + ' 周的盲测结果](' + url + ')。同一个模型，综合榜 **' + winner[2] + ' 分**，前端开发榜 **' + winner[3] + ' 分**。两边都是第一，但分数不能跨榜相减 📊。不妨把同一张页面草图交给两个模型，看看谁在手机上还得返工。'];
+    }
+  }
+  const tutorial = evidence.match(/开源了 ([A-Za-z][\w.-]{2,28})，一款围绕单张插画/);
+  const format = evidence.match(/导出的是 (\w{2,16}) 格式模型，尚不支持 ([\w ]{1,26}) 或 ([\w ]{1,26}) 导出/);
+  if (tutorial && format && /^Evidence Scope: 媒体报道/m.test(item) &&
+      /暂停并钉入修改批注/.test(evidence) && /对比不同版本/.test(evidence) &&
+      /离线教学可先体验预设镜头，无需账号/.test(evidence) && /眨眼/.test(evidence)) {
+    return [tutorial[1] + ' 让插画眨眼，画歪了怎么改？',
+      '**改动作，不用描述半天。** ' + label + ' 报道的办法是[暂停画面，钉一条批注](' + url + ')。先用**离线教学**的预设镜头，不必注册 🎨。比如眨眼时眼皮没合上，就标出那一帧，改完对比前后两版。测试版导出 **' + format[1] + '**，还不能导出到 ' + format[2] + ' 或 ' + format[3] + '。'];
+  }
+  return null;
+}
+
+function alignLeadOrder(section, primary) {
+  // Move complete blocks, never detach captions from their links. Only reorder
+  // a complete, unambiguous TOP whose leading sources all survived generation.
+  const parts = section.split(/(?=^### \d+\. )/m);
+  if (parts.length !== 11 || primary.length < 3 ||
+      !primary.slice(0,3).some(s => readerLead(s,sourceUrl(s)))) return section;
+  const [heading, ...blocks] = parts;
+  const urls = blocks.map(block => extractDailyMarkdownLinks(block).map(l => l.url));
+  const wanted = primary.slice(0,3).map(sourceUrl);
+  if (new Set(wanted).size !== 3 || wanted.some(u => !u || urls.filter(x => x.includes(u)).length !== 1)) return section;
+  const indices = wanted.map(u => urls.findIndex(x => x.includes(u)));
+  if (new Set(indices).size !== 3 || indices.every((i,n) => i===n)) return section;
+  const sections = blocks.map(s => s.match(/^([\s\S]+?)(\s*(?:---\s*)?)$/));
+  if (sections.some(s => !s)) return section;
+  const order = [...indices,...blocks.map((_,n)=>n).filter(i=>!indices.includes(i))];
+  return heading + order.map((i,n) => sections[i][1].replace(/^### \d+\./, '### ' + (n+1) + '.') + sections[n][2]).join('');
+}
+
 // A single citation can support an absolute limit without supporting a comparison,
 // or a vendor's first release without establishing a worldwide first.
 function scopeNews(text, source) {
@@ -44,6 +94,10 @@ function scopeNews(text, source) {
     }
     if (!/configur|setup|配置/i.test(evidence)) {
       text = text.replace(/，(?:不必|不用|无需)(?:再|手动)?配置(?:云端)?环境。/g, '。');
+    }
+    if (!/console|dashboard|menu|control panel|入口|控制台/i.test(evidence)) {
+      text = text.replace(/，无需额外手动操作。/g, '。')
+        .replace(/(?:想试的用户|用户|开发者)可(?:以)?在[^。\n[\]]{1,35}控制台[^。\n[\]]{1,24}入口(?:\*\*)?。/g,'');
     }
     if (/\bsome presents\b.*\bcoolest\b/i.test(evidence)) {
       text = text.replace(/将为假期内构建并分享应用的用户提供奖励/g, '会给部分假期里分享出色作品的用户送礼物');
@@ -216,6 +270,13 @@ export function scopeDailyClaims(markdown, items) {
   return result.map(section => {
     if (!/^##[^\n]*今日摘要/.test(section)) return compactProse(section);
     if (observedShare) section = section.replace(/(输给[^*。\n]{1,12})的概率为百分之/g, '$1的场次占百分之');
+    const correction = result.find(s => /^##[^\n]*今日焦点/.test(s) && s.includes('先分清查账号和读对话。'));
+    if (correction) {
+      const name = correction.match(/先分清查账号和读对话。\*\* (@\w+)/)?.[1];
+      if (name) section = section.split('\n').map(line =>
+        line.includes(name.slice(1)) && /重新登[录入]|重登/.test(line)
+          ? name + ' 说，小范围测试已经停止，测试没有读取聊天内容。' : line).join('\n');
+    }
     return dates.size > 1 ? section.replace(/，同日[ \t]+(?=[A-Za-z])/, '，') : section;
   }).join('');
 }
@@ -329,7 +390,7 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
   const sources = new Map([...socialSectionItems, ...pool, ...reserved].map(item => [key(sourceUrl(item)), item]));
   const used = new Set(extractDailyMarkdownLinks(markdown).map(link => key(link.url)));
   const sections = markdown.split(/(?=^##[ \t])/m).map(section => {
-    if (/^##[^\n]*今日焦点/.test(section)) return restoreTopCitations(section, pool, used);
+    if (/^##[^\n]*今日焦点/.test(section)) return alignLeadOrder(restoreTopCitations(section, pool, used), topCandidateItems);
     if (/^##[^\n]*开源\s*TOP\s*项目/.test(section)) return collapseRepeatedRepoLinks(section, allocation.reserved.project);
     return section;
   });
@@ -368,6 +429,11 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
     }
     const evidence = summary(source);
     let fixed = story.block;
+    const copy = readerLead(source, story.bodyLinks[0].url);
+    if (copy && /^### /.test(fixed)) {
+      const prose = fixed.split(/\r?\n(?=!\[|<video|<img|---)/,1)[0].trimEnd();
+      fixed = '### ' + story.number + '. ' + copy.join('\n\n') + fixed.slice(prose.length);
+    }
     // Use the cited rollout sentence, not the article's language or a site-wide default.
     if (/\b(?:now|currently|it['’]s|is) available in English on personal Google accounts\b/i.test(evidence)) {
       let body = story.body.replace(/(Windows 版)今日起支持/g, '$1支持');

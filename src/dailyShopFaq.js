@@ -923,6 +923,10 @@ function skydiveFaq(sourceUrl, product) {
     '欧洲经济区、英国和瑞士暂不在首发范围内。' + offer;
 }
 
+function useFrontendTest(scene, product) {
+  return Boolean(scene.frontendBlindTest && /充值|续费/.test(product.name) && !/半价|中转|API|独享|成品/.test(product.name));
+}
+
 function sceneFallback(scene, originalFaq) {
   const { topic, sourceUrl, product, official } = scene;
   if (scene.accountRecovery) return renderGeminiAccountRecoveryFaq(sourceUrl, product);
@@ -931,6 +935,12 @@ function sceneFallback(scene, originalFaq) {
   const link = '[爱窝啦·AI账号店的 ' + label + '](' + product.url + ')';
   const source = '[当天的使用案例](' + sourceUrl + ')';
   const header = '## **❓ 相关问题**\n\n';
+  if (useFrontendTest(scene, product)) {
+    return header + '### 用 ' + topic + ' 做网页，怎么知道值不值得续费？\n\n' +
+      '**拿最难改的那一屏试。** [这期榜单把前端开发单列](' + sourceUrl +
+      ')，但投票的人没看过你的页面。把长标题和两行价格塞进同一张商品卡，让 ' + topic +
+      ' 改到手机上也不挡购买按钮。能省掉你常做的返工，原账号快到期时再看' + link + '。';
+  }
   if (scene.writingTest) {
     const renewal = /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' :
       '如果你每天都用 ' + (/ChatGPT\s+Go\b/i.test(product.name) ? 'Go' : 'Plus') + ' 改稿，快到期时再看';
@@ -1176,6 +1186,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
               (faqMatch && /续费|到期|充值/.test(faqQuestion) ? ' 续费' : '') :
             faqMatch ? withoutFaqDraftOffer(originalFaq).markdown : text,
           accountRecovery, miniMaxModel, miniMaxComparison,
+          frontendBlindTest: verifyDelivery && /^(?:Gemini|ChatGPT)$/.test(topic.name) &&
+            /Arena/i.test(text) && /前端开发榜/.test(text) && /匿名盲测/.test(text) && /综合榜/.test(text),
           dictation: verifyDelivery && topic.name === 'ChatGPT' && isChatGptDictation(title),
           flow: verifyDelivery && topic.name === 'Gemini' && /\bGoogle Flow\b/i.test(visible) && ANTIGRAVITY.test(positiveUseText(visible)),
           score: (faqMatch ? 70 : cited(evidence) ? 50 : 0) + (/^(?:ChatGPT|Codex)$/.test(topic.name) ? 20 : 0) +
@@ -1300,7 +1312,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const scene = await verifyScene(pick);
     if (!scene.product) return reject(scene.rejected);
     // For deliveries that are easily confused, do not let prose change the verified terms.
-    scene.useVerifiedCopy = Boolean(scene.tier) || scene.writingTest || scene.accountRecovery || scene.dictation || scene.flow || /中转|\bAPI\b/i.test(scene.product.name) ||
+    scene.useVerifiedCopy = Boolean(scene.tier) || scene.writingTest || scene.accountRecovery || scene.dictation || scene.flow || useFrontendTest(scene, scene.product) || /中转|\bAPI\b/i.test(scene.product.name) ||
       (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText)));
     const fallback = sceneFallback(scene, originalFaq);
     const question = fallback.match(/^###\s+([^\r\n]+)/m)?.[1] || fallback.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1];

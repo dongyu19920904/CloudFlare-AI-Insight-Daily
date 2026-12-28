@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groundDailyNewsSources } from '../src/dailyNewsGrounding.js';
 import { normalizeDailyOutputPresentation } from '../src/dailySectionSanitizer.js';
-import { recoverIndustryOpinion, scopeDailyClaims } from '../src/dailyDraftEvidence.js';
+import { recoverIndustryOpinion, reviewDailyDraft, scopeDailyClaims } from '../src/dailyDraftEvidence.js';
 import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/dailyFunSection.js';
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
@@ -73,6 +73,39 @@ test('long-step edit respects link text, conditions and quoted material', () => 
 const daily = url => ({ type:'news', source:'SuperTechFans HackerNews', title:'AI report',
   description:'An aggregated account of the original story', published_date:'Mon, 28 Dec 2026 07:10:10 +0800', url });
 const page = html => new Response(html, {headers: {'content-type':'text/html'}});
+test('a completed limited experiment is not login advice; keep figures attached when repairing order',()=>{
+  const post='https://x.com/editor/status/123456789';
+  const response='Source: @editor\nUrl: '+post+'\nContent Summary: A test on some Desktop accounts to help us catch account farms and people who resell access. It didn’t read your chats and we’ve turned off the test.\nEvidence Scope: 当事人回应。';
+  const others=Array.from({length:9},(_,i)=>'Source: publisher\nUrl: https://example.org/'+i+'\nContent Summary: A demo');
+  const primary=[response,...others];
+  const draft='## 今日焦点 TOP 10\n\n'+[...others,response].map((row,i)=>
+    '### '+(i+1)+'. 事件'+i+'\n\n[原始报道]('+row.split('\n')[1].slice(5)+')。'+(row===response?'退出后重新登录。\n\n![原图](https://img.example/1.png)':'')).join('\n\n---\n\n')+'\n';
+  const check=items=>reviewDailyDraft(draft,{topCandidateItems:items,dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const result=check(primary);
+  assert.match(result,/### 1\. Desktop[\s\S]+@editor[\s\S]+!\[原图\][\s\S]+### 2\. 事件0/);
+  assert.doesNotMatch(result,/重新登录/);
+  assert.equal((result.match(/^### /gm)||[]).length,10);
+  assert.equal(check([response.replace('didn’t','did'),...others]),draft);
+  assert.equal(check([response.replace('@editor','@someone'),...others]),draft);
+});
+
+test('a task leaderboard answers the shopping question without inventing score gaps or privileges',async()=>{
+  const url='https://www.ithome.com/1/111/222.htm', product='https://www.aivora.cn/products/example';
+  const example='News Title: Arena 本周综合榜与前端开发榜的变化\nSource: IT之家\nUrl: '+url+
+     '\nContent Summary: Arena 综合榜和前端开发榜来自匿名盲测。谷歌 Gemini 4 Carbon 首次入榜。';
+  const draft='## 今日焦点 TOP 10\n\n### 1. 选工具\n\n[榜单]('+url+')。';
+  const name='Gemini Plus 充值续费';
+  const ctx={catalogUrl:'https://www.aivora.cn/products',topics:['Gemini'],products:[{name,url:product}],productUrls:[product],recentFaqs:[]};
+  const fetchImpl=async str=>str===product?page('<link rel="canonical" href="'+product+'"><h1>'+name+'</h1>'):
+    Response.json({data:{slug:'example',title:{'zh-CN':name},is_sold_out:false,skus:[{is_active:true,is_sold_out:false,stock_status:'in_stock'}]}});
+  const load=(text=example,context=ctx)=>loadDailyFaqSceneContext(draft,[text],context,{verifyDelivery:true,fetchImpl});
+  const good=await load();
+  assert.ok(good.scene?.useVerifiedCopy);
+  assert.match(good.delivery.fallback,/前端开发单列.*手机.*续费/);
+  assert.doesNotMatch(good.delivery.fallback,/误差|排名|解锁/);
+  assert.ok(!((await load(example.replace('匿名盲测','其他测试'))).scene?.frontendBlindTest));
+  assert.ok(!(await load(example,{...ctx,recentFaqs:[{productUrls:[product]}]})).scene);
+});
 test('Dec 28: use article publication, not HN arrival, modification, or the roundup date', async () => {
   const old = daily('https://epoch.ai/data-insights/nvidia-euv-capacity-share');
   const word = daily('https://www.nippon.com/en/articles/-/58275');
