@@ -150,6 +150,11 @@ function scopeNews(text, source) {
   const evidence = summary(source);
   if (!evidence) return text;
   if (/^Evidence Scope: 媒体报道/m.test(source) && !mentionsResponse(source)) text = text.split('\n').map(trimSilence).join('\n');
+  if (/^Evidence Scope: 媒体报道/m.test(source) && /quietly edited/i.test(evidence) &&
+      !/\b\d+ days? (?:later|after)\b|天后/i.test(evidence)) {
+    text = text.replace(/^\*\*上线[一二三四五六七八九十\d]+天后，([^*。\n]{1,26})。\*\*/m,'**$1。**')
+      .replace(/报道未(?:提及|说明)[^。\n[\]]{0,14}(?:发布官方声明|版本的具体内容)(?:\*\*)?。/g,'');
+  }
   // A bylined, partial reply is evidence of what the author said, not a
   // corporate commitment or a way for readers to inspect their own accounts.
   if (/^Evidence Scope: 当事人回应/m.test(source)) {
@@ -306,6 +311,38 @@ function compactProse(section) {
   }).join('');
 }
 
+// Ground examples in the linked, dated project record, not in the model's
+// assumptions about how many sites, whether keys are required or output quality.
+function projectExample(item, url) {
+  const repo = url.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)$/);
+  if (!repo || !/^Source: GitHub Trending Daily$/m.test(item) ||
+      !item.split('\n').includes('Project Name: ' + repo[2]) || !item.split('\n').includes('Owner: ' + repo[1])) return;
+  const today = item.match(/^Stars Today: (\d+)$/m)?.[1];
+  const total = item.match(/^Total Stars: (\d+)$/m)?.[1];
+  const desc = item.match(/^Description: (.+)$/m)?.[1];
+  if (!today || !total || Number(total) < Number(today) || !desc ||
+      /暂不|不支持|仅限|尚未|不能|计划|即将|预计/.test(desc)) return;
+  const name = repo[1] + '/' + repo[2];
+  const stars = ' 今日新增 **' + today + ' 星**，累计 ' + total + ' 星。';
+  const sites = desc.match(/读取并搜索 ([\w.、\p{Script=Han} -]+)——一个 CLI，零 API 费用/u);
+  if (sites && sites[1].split('、').length >= 2 && !/密钥|凭据|Key/i.test(desc)) {
+    const [one,two] = sites[1].split('、');
+    return [name + '：同一个词，换个平台搜会怎样？',
+      '**先找一条你知道答案的消息。** 项目介绍说，这个 CLI 能[跨平台读取和搜索](' + url +
+      ')。试着把同一关键词分别放到 **' + one + '** 和 **' + two + '**。能找到原帖，还是只找到转述？🔎 零 API 费用不等于不需要登录。' + stars];
+  }
+  if (/将 PDF、Office 文档等复杂文件转换为适合 LLM 使用的 Markdown\/JSON 格式/.test(desc)) {
+    return [name + '：PDF 转完，数字还在原来的列吗？',
+      '**挑一页最难读的表格。** 这个项目能[把 PDF 和 Office 文档转成 Markdown 或 JSON](' + url +
+      ')。先别把整批文件喂给 AI。记下原表中一笔金额和它的列名，转换后再查一次。**数字没错，列名错了也算失败。** 📄' + stars];
+  }
+  if (/2D 游戏美术/.test(desc) && /角色、动作、地图/.test(desc) && /浏览器中直接游玩的完整游戏/.test(desc)) {
+    return [name + '：先做一个只有一扇门的小游戏',
+      '**一张地图，一个角色，一把钥匙。** 这个技能可以[生成角色、动作和地图](' + url +
+      ')，也能做出在浏览器里玩的 2D 游戏 🎮。试试只提一个要求：**没拿钥匙就打不开门**。走到门口试两次，看看它是画了把锁，还是真的上了锁。' + stars];
+  }
+}
+
 // After the last model call, before either preview or publication. Keep media,
 // link destinations, multi-source stories and unrelated sections intact.
 export function scopeDailyClaims(markdown, items) {
@@ -320,6 +357,11 @@ export function scopeDailyClaims(markdown, items) {
         // If the model expands a repository anchor into its whole description,
         // keep the repository as the link and move the sentence back into prose.
         if (description && links[0].url.startsWith('https://github.com/')) {
+          const example = projectExample(sources.get(links[0].url), links[0].url);
+          if (example && block.startsWith('### ') && !/^\x60{3}/m.test(block)) {
+            const prose = block.split(/\r?\n(?=!\[|<video|<img|---)/,1)[0].trimEnd();
+            return '### ' + example.join('\n\n') + block.slice(prose.length);
+          }
           const repo = links[0].url.split('/').at(-1);
           block = block.replace(/(^|[。\n ])\[([\w.-]+)( [^\n[\]]{12,})\]\((https:\/\/github\.com\/[\w.-]+\/[\w.-]+)\)/g,
             (m,before,name,action,href) => repo === name && links[0].url === href
@@ -335,18 +377,21 @@ export function scopeDailyClaims(markdown, items) {
         return block.replace(/一个 CLI 接入[一二三四五六七八九十\d]+个平台，不用申请 API Key。/, '用一个 CLI 查多个平台。')
           .replace(/，(?:不用|无需|不需要)(?:申请|提供)?(?:各平台的)?\s*API\s*Key(?=。)/gi,'')
           .replace(/零\s*API\s*费用搜索[一二三四五六七八九十\d]+个平台/g, '用一条命令搜索多个平台')
-          .replace(/^(### [^\n]+?CLI )((?:读[取]?|接入|搜索))(?:(?:[一二三四五六七八九十\d]+个?)|全)平台(?=，|$)/m,'$1$2多个平台')
+          .replace(/^(### [^\n]+?CLI )(读取?|接入|搜索)(?:[一二三四五六七八九十\d]+[个大]?|全)平台(?=内容|，|$)/m,'$1$2多个平台')
           .replace(/、但不想逐个申请接口权限的开发者/, '的开发者');
       }).join('');
     }
     // A copied feed excerpt cut mid-word is not an image caption.
-    if (/^##[^\n]*社媒精选/.test(section)) {
+    if (/^##[^\n]*(?:社媒精选|行业变化与个人影响|行业展望与社会影响)/.test(section)) {
       return section.split(/(?=^### )/m).map(block => {
         const title = block.match(/^### ([^*\[\]<>"\n]{5,42})$/m)?.[1];
         const links = extractDailyMarkdownLinks(block);
         const source = links.length === 1 && sources.get(links[0].url);
         if (!title || !source) return block;
-        const feed = source.match(/^Content: (.+)$/m)?.[1];
+        const feed = source.match(/^(?:Content|News Title): (.+)$/m)?.[1];
+        if (/^Url: https:\/\/(?:www\.)?v2ex\.com\/t\//m.test(source) && /只有新开对话/.test(summary(source))) {
+          block = block.replace(/^(\*\*)(?!用户|一位|据|发帖人)([^*\n。]{2,45}会话无法恢复。)\*\*/m, '$1发帖人说，$2**');
+        }
         return block.replace(/^!\[([^\]\n]{45,65})\]\((https:\/\/\S+) "\1"\)$/gm,
           (m, label, url) => feed?.startsWith(label) && feed.length > label.length && !/[。！？]$/.test(label)
             ? '![' + title + '](' + url + ' "' + title + '")' : m);

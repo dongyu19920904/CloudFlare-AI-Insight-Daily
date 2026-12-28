@@ -7,6 +7,27 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('use the same trending record for project claims, example, citation and star counts',()=>{
+  const url='https://github.com/org/cli';
+  const item='Project Name: cli\nSource: GitHub Trending Daily\nUrl: '+url+'\nOwner: org\nStars Today: 12\nTotal Stars: 345\nDescription: 读取并搜索 X、Reddit、YouTube——一个 CLI，零 API 费用。';
+  const story='## 开源 TOP 项目\n\n### org/cli：能读七大平台\n\n[cli]('+url+') 不需要各平台的 API 密钥。';
+  const img='\n\n![原配图](https://example.com/photo.jpg)\n\n---\n';
+  const fixed=scopeDailyClaims(story+img,[item]);
+  assert.ok(fixed.includes(url)&&fixed.endsWith(img));
+  assert.doesNotMatch(fixed,/七大|密钥/);
+  assert.match(fixed,/X.*Reddit.*12 星.*345 星/);
+  assert.equal(scopeDailyClaims(fixed,[item]),fixed);
+  for(const broken of ['Owner: org','Total Stars: 345','Project Name: cli','Stars Today: 12']) {
+    assert.doesNotMatch(scopeDailyClaims(story,[item.replace(broken,'')]),/同一个词/);
+  }
+});
+test('publication date cannot establish the day a scene was edited',()=>{
+  const item='Url: https://example.org/edit\nContent Summary: The service quietly edited a scene.\nEvidence Scope: 媒体报道。';
+  const doc='## 今日焦点\n\n### 1. 新片\n\n**上线五天后，片段已被替换。** [对比](https://example.org/edit)。';
+  assert.equal(scopeDailyClaims(doc,[item]),doc.replace('上线五天后，',''));
+  assert.equal(scopeDailyClaims(doc,[item.replace('a scene','a scene 5 days later')]),doc);
+});
+
 test('an edit is not concatenation; do not import other operations or assume a platform count from a sample',()=>{
   const post='https://linux.do/t/topic/52';
   const ev='Url: '+post+'\nContent Summary: 内部使用效果标注 Nova 2.0（日常单镜，最长 9s） PS：视频修改几何偏移、帧数偏差±0.3秒（画面对不齐） 单段上限 9 秒，需要拼接。';
