@@ -71,6 +71,12 @@ function alignLeadOrder(section, primary) {
 function scopeNews(text, source) {
   const evidence = summary(source);
   if (!evidence) return text;
+  // Silence in a media excerpt is not evidence of silence from a vendor.
+  if (/^Evidence Scope: 媒体报道/m.test(source) && !/statement|without comment|公告|声明|官方回应/i.test(evidence)) {
+    text = text.replace(/(?:[，。]|^)(?:报道来自媒体，)?(?:[\w.-]+ |该公司|平台|厂商)?(?:尚未|并未|未)(?:\*\*)?(?:发布官方说明|发布声明|发布公告|公开回应)(?:\*\*)?。/g,
+      sentence => sentence.startsWith('。') || sentence.startsWith('，') ? '。' : '')
+      .replace(/在未公开声明的情况下(?=修改|删除|撤下)/g,'');
+  }
   // A bylined, partial reply is evidence of what the author said, not a
   // corporate commitment or a way for readers to inspect their own accounts.
   if (/^Evidence Scope: 当事人回应/m.test(source)) {
@@ -91,6 +97,7 @@ function scopeNews(text, source) {
           (match, amount) => evidence.replace(/\s/g,'').includes(amount.replace(/[\s*]/g,''))
             ? '据作者说，时长可能相差 **' + amount.replace(/\*/g,'') + '**' : match)
         .replace(/((?:作者|发帖人|网友)(?:称|说|提到|表示)[，：]?)据作者说，(?=时长可能相差 \*\*±)/g, '$1')
+        .replace(/(?:并)?(?:自述|表示|称)["“]据作者说，(时长可能相差 [^"”\n]{1,18})["”]/g,'作者估计$1')
         .replace('帧数偏差是踩坑高频点', '修改视频时，画面可能对不齐');
     }
     if (/无法显示此回复|拒答|只有新开对话/.test(source)) {
@@ -205,7 +212,7 @@ function compactProse(section) {
         if (!analyzeDailyReadability(restore(sentence)).overlongSentenceCount ||
             /如果|除非|只要|因为|虽然|即使|只有|假如|一旦|不但/.test(sentence)) return sentence;
         return sentence.replace(/：(?=他在|她在|在实现)/g,'。')
-          .replace(/，(?=同时配套|最后用|再用|软件工程里|他还|她还|其中还|作者还|目前只|该项目|这一功能|该功能|该版本|用户还可|这意味着|这也是|后者|前者|两者|它还|他认为|他担心|她担心|它能|该工具|但目前|团队还|目前仍|目前处于|开发者可|普通用户|该测试|有用户)/g,'。')
+          .replace(/，(?=比如|据作者说|作者估计|闹钟|这次更新|这项变化|其中一|适合|对比时|也可以用|同时配套|最后用|再用|软件工程里|他还|她还|其中还|作者还|目前只|该项目|这一功能|该功能|该版本|用户还可|这意味着|这也是|后者|前者|两者|它还|他认为|他担心|她担心|它能|该工具|但目前|团队还|目前仍|目前处于|开发者可|普通用户|该测试|有用户)/g,'。')
           .replace(/(插件)，支持/g, '$1。插件支持')
           .replace(/(格式|文件|JSON)，专为/g, '$1。它专为')
           .replace(/(读取和搜索) ([\w]+、[\w、]+)等平台内容/, '$1多个平台的内容。覆盖 $2 等平台');

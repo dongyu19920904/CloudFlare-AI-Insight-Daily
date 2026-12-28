@@ -169,6 +169,16 @@ test('product post supports deployment, not extra invitation terms or an inferre
   assert.equal(scopeDailyClaims(draft,[src.replace('deploy apps','deploy apps from menu')]),draft);
 });
 
+test('a paraphrase is not a verbatim quote and a media excerpt cannot rule out an official response',()=>{
+  const sources=['Url: https://linux.do/t/topic/123\nContent Summary: 帧数偏差±0.4秒',
+    'Url: https://example.org/film\nContent Summary: An AI error was edited out of one shot.\nEvidence Scope: 媒体报道，非官方声明。'];
+  const raw='## 今日焦点\n### 1. 节奏\n[体验](https://linux.do/t/topic/123)提到画面偏移，并自述"官方允许帧数偏差±0.4秒"。\n### 2. 场景\n[剪辑](https://example.org/film)改了一处。报道来自媒体，Netflix 未**发布官方说明**。';
+  const out=scopeDailyClaims(raw,sources);
+  assert.match(out,/作者估计时长可能相差/);
+  assert.doesNotMatch(out,/据作者说|发布官方说明|自述"/);
+  assert.equal(scopeDailyClaims(out,sources),out);
+});
+
 test('a short release note is not a verified installation recipe and never guarantees compatibility',()=>{
   const url='https://github.com/fastapi/fastapi/releases/tag/0.169.0';
   const note='News Title: FastAPI 0.169.0 版本说明\nSource: GitHub Releases\nUrl: '+url+

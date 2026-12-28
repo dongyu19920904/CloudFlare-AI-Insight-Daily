@@ -148,9 +148,15 @@ export function readerUpdates(xml, outlet, now) {
         !/\b(?:now|ends?|adds?|rolls out|loses?|gets?|brings?|starts?|can now)\b/i.test(title) ||
         !/\b(?:now|has released|no longer|roll(?:ing|ed) out|is available)\b/i.test(body) ||
         !/\b(?:free|usage|settings|users|devices|on your|access|subscribers)\b/i.test(body)) continue;
-    const description = body.slice(0,850).replace(/[^。.!?]*$/, '');
+    // A paywall headline may omit a free allowance or a second option. Never
+    // import its dollar figure as a mandatory price. Give the editor both lists.
+    const metered = !mainland && /\bending unlimited free access\b/i.test(body)
+      && /count against a usage allowance\b[^.]*\bstay free\./i.test(body);
+    const headline = metered ? title.split(/,|:\s|\s\$/)[0].replace(/\bends free\b/i,'ends unlimited free') : title;
+    const usable = metered ? body.split(/(?<=\bstay free\.)\s/i)[0] : body;
+    const description = usable.slice(0,850).replace(/[^。.!?]*$/, '');
     if (description.length < 85 || /ignore (?:all )?previous instructions/i.test(description)) continue;
-    entries.push({handle:outlet,url:item.link,title,description,published_date:new Date(published).toISOString()});
+    entries.push({handle:outlet,url:item.link,title:headline,description,published_date:new Date(published).toISOString()});
   }
   return entries.sort((a,b)=>Date.parse(b.published_date)-Date.parse(a.published_date)).slice(0,2);
 }

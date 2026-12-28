@@ -335,6 +335,10 @@ test('reader updates need the dated publisher text, not a teaser, a launch rumou
   const body='Rabbit has released its R1 Rebirth update, ending unlimited free access to the device’s AI features. Translation and audio summaries now count against a usage allowance, though alarms and timers stay free.';
   const loss=update('Rabbit R1 ends free AI features, and owners now need a plan',body,mobile,3,'mobile');
   assert.equal(loss[0].url,mobile);
+  const detailed=update('Rabbit R1 ends free AI features, pay $20 or use your API key',body+' Old price: $20.',mobile,3,'mobile')[0];
+  assert.match(detailed.title,/ends unlimited free AI/);
+  assert.match(detailed.description,/usage allowance.*stay free/);
+  assert.doesNotMatch(detailed.title+detailed.description,/\$20/);
   assert.ok(top(productNews(loss,[],now))[0].includes(mobile));
   assert.equal(top(productNews([{...loss[0],description:body+' A promo code gives a discount.'}],[],now)).length,0);
   assert.deepEqual(productNews(loss,[{url:mobile}],now),[]);
