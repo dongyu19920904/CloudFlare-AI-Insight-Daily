@@ -59,32 +59,10 @@ for (let offset = 1; offset <= 7; offset++) {
   const previous = new Date(`${date}T00:00:00Z`);
   previous.setUTCDate(previous.getUTCDate() - offset);
   const day = previous.toISOString().slice(0, 10);
-  // Read-only replay fixture: immutable public edition verified by content hash.
-  const ref = '3dbc1017535f3a8fd7081074672fb898ac523434';
-  const expected = {
-  "2026-12-21": "101e087a7303b0e377c56dcde5660009d18a3023e964361adfe4f866c134c37d",
-  "2026-12-22": "19880dd99aa77a15ba350c3f43ba258c45b6ef5bdf91b20f48c027a1a385dd3d",
-  "2026-12-23": "88d082009a4b8f95733c27f1c901e9fcc2dc4fb745ab9970b0db6e12554450c1",
-  "2026-12-24": "88cfc9dcbbfd08038925088534cd688400f0da4c0a3cc8cf653dfd6a31efbc94",
-  "2026-12-25": "a5d605494882f12f87b2a3a7496e6e6f21aafe734cabfe8d4683bedbd7ca3a86",
-  "2026-12-26": "29a3f346fc77f2fdafdb51cd9358fd5a308a25d8cdd426076d5dc3f0d4f9f863",
-  "2026-12-27": "69fbf55adfee4c80b24f0e004cd49021f4dcdd95e9301f63465d6fe7f1bdffb0"
-};
-  const { createHash } = await import('node:crypto');
-  let markdown;
-  for (const url of [
-    'https://raw.githubusercontent.com/dongyu19920904/Hextra-AI-Insight-Daily/'+ref+'/daily/'+day+'.md',
-    'https://api.github.com/repos/dongyu19920904/Hextra-AI-Insight-Daily/contents/daily/'+day+'.md?ref='+ref
-  ]) {
-    const response = await originalFetch(url, {headers:{Accept:'application/vnd.github.raw+json'},redirect:'error',signal:AbortSignal.timeout(15000)}).catch(()=>null);
-    if (!response || response.status>=500) continue;
-    if (!response.ok) throw new Error('History '+day+' HTTP '+response.status);
-    const body = Buffer.from(await response.arrayBuffer());
-    if (createHash('sha256').update(body).digest('hex') !== expected[day]) throw new Error('Published history changed: '+day);
-    markdown = body.toString('utf8');
-    break;
-  }
-  if (!markdown) throw new Error('Missing edition '+day);
+  const history = await originalFetch(`https://raw.githubusercontent.com/dongyu19920904/Hextra-AI-Insight-Daily/main/daily/${day}.md`, { signal: AbortSignal.timeout(15000) });
+  if (history.status === 404) continue;
+  if (!history.ok) throw new Error(`Recent project history ${day}: HTTP ${history.status}`);
+  const markdown = await history.text();
   recentProjects.push(...extractGithubTopProjectsFromMarkdown(markdown, day));
   recentEditions.push({day, markdown});
 }
