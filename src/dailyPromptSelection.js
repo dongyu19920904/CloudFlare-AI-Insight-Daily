@@ -666,6 +666,7 @@ function buildDailyPromptCandidate(item) {
           ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '这是具体的产品变更，不是日榜仓库。保留版本号，说明使用者怎样验证。'
           : change === 'incident' ? '服务状态原文。先说受影响的人现在要检查什么。区分故障时间与更新日期，保留时区、已恢复状态和不要做的事；可能受影响不等于已丢失。'
           : change === 'response' ? '当事人回应。用 Source 的 @账号署名，不猜职务。区分做了什么、明确否认了什么、现在是否结束。不可推及所有账号、保证安全、补写未来承诺或升级成公司公告。'
+          : change === 'readerUpdate' ? '媒体报道，须署名。先写读者昨天能做和现在不同的那一步；区分 API 和客户端、产品首发和本次开放。举一个具体选择和取舍。不要转述未核对的收费金额，别写成官方公告。'
           : change === 'comparison' ? '媒体榜单。写清统计期、一个具体任务与参照组。用户选工具该看哪一列？给一个同题比较的方法。不同赛道分数不可横比，入榜不等于发布。'
           : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
           : '产品团队原文。区分演示、灰度与全量；只给原文支持的操作，不补价格、额度和资格。');
@@ -729,7 +730,9 @@ function buildDailyPromptCandidate(item) {
     plainTextContent,
   ].join(" ");
   // A feature opening to free accounts isn't a coupon. Keep actual promotions out of TOP.
-  const featureAccess = item.details?.radarScore && /\b(?:now free|available for free|free users)\b/i.test(item.title);
+  const featureAccess = (item.details?.radarScore && /\b(?:now free|available for free|free users)\b/i.test(item.title)) ||
+    (change === 'readerUpdate' && /\b(?:ends?|loses?) (?:unlimited )?free\b/i.test(item.title) &&
+      /\b(?:ending unlimited free|usage allowance|no longer free)\b/i.test(item.description));
   const isWelfare = isWelfareCandidateText(featureAccess ? welfareText.replace(/\bfree\b/gi, '') : welfareText);
   if (isWelfare) {
     itemText += "\nPlacement Hint: This is a welfare/freebie item. Put at most one such item in 值得关注, not TOP.";
@@ -907,8 +910,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         // A first-party, actionable change can compete, but doesn't buy a fixed slot.
         const age = editorialTime - Date.parse(candidate.published_date);
         if (age < 0 || !(age < 48 * 3600000)) continue;
-        const priority = { incident:96, reset:85, response:80, comparison:55 }[candidate.change] ??
-          (candidate.productRelease ? (item.details.preview ? 24 : 42) : 68);
+        const priority = { incident:96, reset:85, response:80, comparison:55, readerUpdate:62 }[candidate.change] ??
+          (candidate.productRelease ? (item.details.preview ? 24 : age < 24 * 3600000 ? 60 : 42) : 68);
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
       candidate.score = scoreDailyPromptCandidate(candidate);
