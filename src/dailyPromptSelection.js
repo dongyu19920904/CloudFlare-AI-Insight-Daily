@@ -669,6 +669,9 @@ function buildDailyPromptCandidate(item) {
   if (!itemText) return null;
 
   const signal = dailySignalTime(item);
+  if (/SuperTechFans|Hacker\s*News/i.test(item.source || '')) {
+    itemText += '\nDate scope: 聚合或讨论不等于原发。没有原文日期时只写讨论的内容，不写今日发布。观点不是法律结论。';
+  }
   if (signal < Date.parse(item.published_date)) {
     itemText += '\nEarlier post/discussion: ' + new Date(signal).toISOString() + ' (引用或讨论时间；Published 是收录或转发时间，都不是功能生效时间)';
   }
@@ -835,6 +838,11 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         if (date && referenceTime - Date.parse(date.slice(1).join('-')) > 72 * 3600000) continue;
       }
       if (candidate.sourceType === "project" && !candidate.isDailyTrendingProject) continue;
+      // This pool also seeds the account FAQ. A mention of Codex in an
+      // anti-detect browser's description is not a subscription use case.
+      if (candidate.sourceType === 'project' &&
+          /防检测(?:指纹)?浏览器|anti[- ]?detect(?:ion)?\s+(?:fingerprint\s+)?browser/i.test(
+            [item.title, item.description, stripHtml(item.details?.content_html || '')].join(' '))) continue;
       if (candidate.sourceType !== "project" && normalizeGithubProjectUrl(candidate.url)) continue;
       if (!isAiRelevantDailyPromptCandidate(candidate)) {
         rejectedNonAiCount += 1;

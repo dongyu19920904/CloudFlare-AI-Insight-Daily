@@ -186,6 +186,29 @@ test('verified radar stories compete before the prompt fills; keep projects, fun
   assert.ok(top.some(s => s.includes(google)));
 });
 
+test('a WIRED hands-on story needs a dated publisher match, not a radar blurb', async () => {
+  const url='https://www.wired.com/story/print-at-home';
+  const load=async (age,slug='print-at-home',description='Using AI chatbots and 3D printers, people are making toys and other small objects at home.')=>{
+    const calls=[];
+    const {items}=await loadDailyRadar([],[],{now,fetchImpl:async target=>{
+      calls.push(target);
+      if (target===briefUrl) return new Response('',{status:503});
+      if (target===dayUrl) return Response.json({window_hours:24,total_items:1,generated_at:new Date(now),items:[{url,title:'fake detail'}]});
+      return new Response('<rss><channel><item><link>https://www.wired.com/story/'+slug+'/</link><title>Vibe Printing</title><pubDate>'+
+        new Date(now-age*3600000).toUTCString()+'</pubDate><description>'+description+'</description></item></channel></rss>');
+    }});
+    assert.deepEqual(calls.sort(),[briefUrl,dayUrl,'https://www.wired.com/feed/rss'].sort());
+    return items;
+  };
+  const items=await load(15);
+  assert.equal(items.length,1);
+  assert.equal(items[0].details.sourceKind,'radar-media');
+  assert.doesNotMatch(items[0].description,/fake detail/);
+  assert.equal((await load(49)).length,0);
+  assert.equal((await load(12,'unrelated')).length,0);
+  assert.equal((await load(12,'print-at-home','AI is the future of everything, according to an opinion survey about manufacturing.')).length,0);
+});
+
 test('full radar day can supply a dated Atom story outside the brief; no fake author, date or welfare', async () => {
   const url = 'https://www.theverge.com/ai-artificial-intelligence/1234/gemini-mac';
   const unsafe = 'https://www.theverge.com.attacker.example/ai/1234/attack';
@@ -218,6 +241,8 @@ test('full radar day can supply a dated Atom story outside the brief; no fake au
   assert.equal(radarCoverage(outside,items).inBody,1);
   const focus='## **🔥 今日焦点 TOP 10**\n\n### 1. 另一个事件\n\n[原文](https://example.org/different)\n\n';
   assert.equal(radarCoverage(focus+outside,items).inTop,0);
+  assert.equal(radarCoverage(focus+'[报道]('+url+')',items).inTop,1);
+  assert.equal(radarCoverage(focus+'![封面]('+url+')',items).inTop,0);
   assert.equal(radarCoverage(focus+outside.replace('◉ 社媒精选','⌘ 开源 TOP 项目'),items).inTop,0);
   assert.equal(radarCoverage(page.replace('今日焦点 TOP 10','**🔥 今日焦点 TOP 10**'),items).inTop,1);
 });

@@ -37,6 +37,17 @@ function buildProjectItem(index) {
   };
 }
 
+test("separate trending projects from anti-detect browser promotions before FAQ selection", () => {
+  const risky = { ...buildProjectItem(1), description: "给 Codex 用的防检测指纹浏览器" };
+  const normal = { ...buildProjectItem(2), description: "AI agent browser testing tool" };
+  const news = { ...buildNewsItem(3), source: "SuperTechFans HackerNews" };
+  const { selectedContentItems } = buildDailyPromptSelection({ project: [risky, normal], news: [news] });
+  const prompt = selectedContentItems.join("\n");
+  assert.doesNotMatch(prompt, /project-1\b/);
+  assert.match(prompt, /project-2\b/);
+  assert.match(prompt, /聚合或讨论不等于原发/);
+});
+
 test("direct repository news cannot bypass the Trending Daily project source", () => {
   const repoNews = { ...buildNewsItem(96), url: "https://github.com/TencentCloud/Octop" };
   const ordinaryNews = buildNewsItem(97);

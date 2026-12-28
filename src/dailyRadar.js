@@ -18,6 +18,7 @@ const FEEDS = [
   { name: 'The Verge', url: 'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml', path: /^www\.theverge\.com\//, atom: true, media: true },
   { name: 'TechCrunch', url: 'https://techcrunch.com/category/artificial-intelligence/feed/', path: /^techcrunch\.com\/\d{4}\/\d{2}\/\d{2}\//, media: true },
   { name: 'The Decoder', url: 'https://the-decoder.com/feed/', path: /^the-decoder\.com\/[a-z0-9-]+$/, media: true },
+  { name: 'WIRED', url: 'https://www.wired.com/feed/rss', path: /^www\.wired\.com\/story\/[a-z0-9-]+$/, media: true },
 ];
 const HOUR = 3600000;
 
@@ -94,6 +95,9 @@ function fromFeed(xml, feed, keys, now) {
 function utility(item) {
   const text = item.title + ' ' + item.description;
   if (!/\b(?:AI|agents?|ChatGPT|Codex|Gemini|Claude|Copilot|LLMs?|models?|GPT|machine learning|generative|DeepSeek)\b/i.test(text)) return 0;
+  // A concrete, demonstrated output is stronger than a forecast in a headline.
+  if (/\b(?:using|used|with)\s+(?:an?\s+)?(?:AI|ChatGPT|Gemini|Claude|Codex)\b/i.test(item.description) &&
+      /\b(?:built|made|making|created|printed|designed|produced)\s+(?!it\b|a\s+(?:claim|prediction)\b)/i.test(item.description)) return 2;
   // Within the same publisher prefer a measured human comparison over a generic announcement.
   if (/\b(?:study|experiment|testing|evaluation)\b/i.test(text) &&
       /\b(?:human|humans|manually|by hand)\b/i.test(text) &&
@@ -201,7 +205,9 @@ export function radarCoverage(markdown, news = []) {
     .map(item => [storyKey(item.url), item.source]));
   const body = markdown.split(/^##[ \t]+[^\n]*(?:相关问题|FAQ|AI\s*趣闻)/mi)[0];
   const focus = body.split(/(?=^##[ \t]+)/m).find(section => /^##[ \t]+[^\n]*今日焦点/.test(section));
-  const top = new Set(extractNumberedDailyItems(focus).map(item => storyKey(item.url)));
+  // The primary study may precede the radar publisher in a single TOP item.
+  const top = new Set(extractNumberedDailyItems(focus)
+    .flatMap(item => extractDailyMarkdownLinks(item.block).map(link => storyKey(link.url))));
   const articles = [...new Set(extractDailyMarkdownLinks(body).map(link => storyKey(link.url)))]
     .filter(key => candidates.has(key)).map(key => ({ source: candidates.get(key), key, top: top.has(key) }));
   return { inTop: articles.filter(row => row.top).length, inBody: articles.length, articles };

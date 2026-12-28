@@ -516,6 +516,17 @@ test("sanitizeDuplicateDailySections removes fun items already used in watch sec
   assert.match(sanitized, /fun-ai-workbench/);
 });
 
+test("a TOP image cannot be reused as the only fun story source", () => {
+  const base = "## **今日焦点 TOP 10**\n\n![建模](https://cdnv2.ruguoapp.com/map.png?x=1 \"地图\")";
+  const fun = "\n\n## **😄 AI趣闻**\n\n### 地图\n\n";
+  const tail = "\n\n## **相关问题**\n\n保留问答";
+  for (const url of ["https://cdnv2.ruguoapp.com/map.png?size=large","https://img.example.com/photo.webp"]) {
+    assert.equal(removeEmptyDailyFunSection(base + fun + "[原帖](" + url + ")" + tail), base + tail);
+  }
+  const good = base + fun + "[独立原帖](https://example.com/story)\n\n![原图](https://example.com/photo.jpg)" + tail;
+  assert.equal(removeEmptyDailyFunSection(good), good);
+});
+
 test("removeEmptyDailyFunSection removes empty or source-less AI fun section", () => {
   const markdown = `## **今日AI资讯**
 

@@ -122,6 +122,8 @@ export function getDailyEditorialPriority(item, referenceTime = NaN) {
     // The digest timestamp dates the roundup, not the original article.
     const roundup = /SuperTechFans|Hacker\s*News|BestBlogs|AI\s*日报/i.test(item.source || '') || /^AI\s*日报[:：]/i.test(titleOf(item));
     const hours = (referenceTime - dailySignalTime(item)) / 3600000;
+    // Reposted annual retrospectives are context, not a new product event.
+    if (roundup && !official && !update && /年度(?:词|字|盘点|回顾)|word of the year|year in review/i.test(titleOf(item))) priority -= 12;
     if (Number.isFinite(hours) && hours >= 0) {
       // A day-old, second-hand launch is still usable, not today's breaking story.
       if (hours > 24) {

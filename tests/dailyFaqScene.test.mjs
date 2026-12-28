@@ -9,6 +9,14 @@ import { finalizeDailyShopFaq, ensureDailyFaqProductLinks, loadDailyFaqSceneCont
 import { countedShopFetch } from '../src/dailyPublicationGuard.js';
 
 const sourceUrl = 'https://github.com/example/skills';
+
+test('half-price delivery requires an eligibility check and is not a fix for a failed response', () => {
+  const promptFor = name => buildStandaloneDailyFaqPromptInput('2026-12-28', '', [], {
+    scene: {topic:'Codex', sourceText:'Codex 会话反馈', sourceUrl, product:{name}}
+  }).prompt;
+  assert.match(promptFor('ChatGPT Plus｜充值续费【半价月卡】'), /半价资格.*续费不能解决/);
+  assert.doesNotMatch(promptFor('ChatGPT Plus 续费'), /半价资格/);
+});
 const sourceText = `Project Name: skills\nUrl: ${sourceUrl}\nDescription: Claude Code 工作流技能库`;
 const context = {
   catalogUrl: 'https://www.aivora.cn/products', topics: ['Claude'], sourceText,

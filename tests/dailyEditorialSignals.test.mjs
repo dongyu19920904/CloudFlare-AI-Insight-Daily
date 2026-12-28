@@ -7,6 +7,13 @@ import { capNewsItemsWithPublisherDiversity } from '../src/newsSourceDiversity.j
 import { ensureDailyMediaCoverage } from '../src/dailyMediaCoverage.js';
 import { applyLinuxDoPolicy } from '../src/sourcePolicies.js';
 
+test('a newly collected word of the year recap is not a fresh launch', () => {
+  const item = {type:'news', title:'三省堂年度词新解', description:'讨论 AI 替代感来自哪里', published_date:'2026-12-28T01:00:00Z'};
+  const score = source => getDailyEditorialPriority({...item, source},Date.parse('2026-12-28T03:00Z'));
+  assert.ok(score('SuperTechFans HackerNews') < score('作者博客'));
+  assert.ok(score('SuperTechFans HackerNews') < 0);
+});
+
 const news = (title, url, text, extra = {}) => ({
   type: 'news', title, url, description: text, published_date: '2026-11-03T18:00:00Z',
   details: { content_html: `<p>${text}</p>` }, ...extra,

@@ -682,13 +682,19 @@ export function enforceDailyTopGithubLimit(markdown, maxProjects = 1) {
 }
 
 export function removeEmptyDailyFunSection(markdown) {
+  // A model sometimes relinks a TOP illustration as the entire joke's source.
+  // Treat that as missing so the existing standalone fun selection can run.
+  const images = new Set([...String(markdown || "").matchAll(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)/gi)]
+    .map(match => normalizeSectionUrl(match[1])));
   return String(markdown || "")
     .replace(
       /^##\s*\*\*.*(?:😄|😆|AI\s*趣闻|趣闻).*\*\*[\s\S]*?(?=\n##\s+|(?![\s\S]))/im,
       (section) => {
         const sourceLinks = [...section.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)]
           .filter((match) => match.index == null || section[match.index - 1] !== "!");
-        return sourceLinks.length === 0 ? "" : section;
+        const hasStory = sourceLinks.some(([, , url]) => !images.has(normalizeSectionUrl(url)) &&
+          !/\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)/i.test(url));
+        return hasStory ? section : "";
       },
     )
     .replace(/\n{3,}/g, "\n\n")
