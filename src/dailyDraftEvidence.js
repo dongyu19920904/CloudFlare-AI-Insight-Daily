@@ -80,6 +80,7 @@ function scopeNews(text, source) {
         .replace(/官方允许(?:\*\*)?帧数偏差\s*(?:\*\*)?(±(?:\*\*)?\d+(?:\.\d+)?(?:\*\*)?\s*秒)(?:\*\*)?/g,
           (match, amount) => evidence.replace(/\s/g,'').includes(amount.replace(/[\s*]/g,''))
             ? '据作者说，时长可能相差 **' + amount.replace(/\*/g,'') + '**' : match)
+        .replace(/((?:作者|发帖人|网友)(?:称|说|提到|表示)[，：]?)据作者说，(?=时长可能相差 \*\*±)/g, '$1')
         .replace('帧数偏差是踩坑高频点', '修改视频时，画面可能对不齐');
     }
     if (/无法显示此回复|拒答|只有新开对话/.test(source)) {

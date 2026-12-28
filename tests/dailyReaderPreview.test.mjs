@@ -50,6 +50,19 @@ test('do not turn individual timings into an official spec, deployment into a me
   assert.equal(scopeDailyClaims(scoped,src),scoped);
   assert.equal(scopeDailyClaims(draft,src.map(x=>x.replace('0.4','0.6').replace('today','without export').replace('零 API 费用','免申请 API Key'))),draft);
 });
+test('a user timing estimate needs one attribution even on a second editing pass', () => {
+  const url = 'https://linux.do/t/topic/123';
+  const src = ['Url: '+url+'\nContent Summary: 内部标注，官方允许帧数偏差±0.4秒'];
+  const line = '## 今日焦点\n### 1. 时长\n[记录]('+url+')。以 Seedance 2.0 为例，作者称';
+  const expected = line + '时长可能相差 **±0.4 秒** 🎬。';
+  for (const phrase of ['官方允许帧数偏差 **±0.4 秒**', '据作者说，时长可能相差 **±0.4 秒**']) {
+    const raw = line + phrase + ' 🎬。';
+    assert.equal(scopeDailyClaims(raw, src), expected);
+    assert.equal(scopeDailyClaims(raw, []), raw);
+  }
+  assert.equal(scopeDailyClaims(expected, src), expected);
+});
+
 test('bylines and user tests remain scoped even after model repair and numeric emphasis', () => {
   const sources = [
     'Source: @writer\nUrl: https://x.com/writer/status/123\nContent Summary: We turned off the test.\nEvidence Scope: 当事人回应。',
