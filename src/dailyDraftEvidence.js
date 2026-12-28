@@ -331,8 +331,14 @@ function compactProse(section) {
 function reportedConcern(block, source) {
   if (!/^Date scope: .*观点不是法律结论/m.test(source) ||
       !/担心模型开发和调试工作受到类似限制/.test(summary(source)) || !/查看商品选项遭拒/.test(summary(source))) return block;
-  return block.replace(/^### [^\n]{0,35}拒绝帮[^\n]{0,10}竞品[^\n]*$/m, '### 浏览器助手拒绝查商品，开发者担心下一个是写代码')
-    .replace(/，拒绝范围和触发条件均无官方说明/g,'');
+  // Neither the vendor's identity nor a second refusal follows from this anecdote.
+  block = block.replace(/^### [^()[\]\n]{0,35}拒绝(?:帮[^\n]{0,10}竞品|部分请求)[^\n]*$/m,
+    '### 浏览器助手拒绝查商品，开发者担心下一个是写代码')
+    .replace(/^\*\*助手拒绝帮查竞品，动机存疑。\*\*/m,'**作者遇到的是一次查询被拒。**')
+    .replace(/(个例[^\p{L}\p{N}\s，。]{0,3})，并担心/gu,'$1。作者担心');
+  return mentionsResponse(source) ? block : block
+    .replace(/，拒绝范围和触发条件均无官方说明/g,'')
+    .replace(/，(?:HN 上该帖获得讨论，)?[^，。\n[\]()]{2,20}尚无官方说明(?=。)/g,'');
 }
 
 // Ground examples in the linked, dated project record, not in the model's
@@ -415,6 +421,13 @@ export function scopeDailyClaims(markdown, items) {
         block = reportedConcern(block, source);
         const feed = source.match(/^(?:Content|News Title): (.+)$/m)?.[1];
         const by = source.match(/^socialMedia Post by ([\p{L}\d_@ ]{2,24})$/mu)?.[1];
+        // Attribute a personal forecast in the headline, not just at the end.
+        if (by && feed && /(?:at some point|eventually|迟早|将来)/i.test(feed) &&
+            /个人(?:判断|看法|观点)|他认为|她认为/.test(block) &&
+            /将被迫|将不得不|必将/.test(title) && !/认为|判断|预计|预测|看法|[？?]/.test(title)) {
+          const prediction = title.replace(/将被迫|将不得不|必将/, '可能要');
+          block = block.replace('### ' + title, () => '### ' + by + ' 预测：' + prediction);
+        }
         if (by && feed && /读者留言/.test(feed) && /去掉了头像和昵称/.test(feed) &&
             /长辈去和自己的儿子说上话/.test(feed) && /我妈也能看懂/.test(feed)) {
           const body = block.split(/\r?\n(?=!\[|<video|<img|---)/,1)[0].trimEnd();
