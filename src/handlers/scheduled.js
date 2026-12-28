@@ -147,6 +147,7 @@ import {
 import { shouldAdoptDailyRepair } from '../dailyRepairPolicy.js';
 import { prefetchDailySourceCategories } from '../dailySourcePrefetch.js';
 import { authorCandidates, fetchDailyAuthors } from '../dailyAuthorFeeds.js';
+import { mergeProductNews } from '../dailyProductSignals.js';
 import { readDailyKnowledge } from '../dailyKnowledge.js';
 import { withOpenAiNote } from '../dailyOpenAiNote.js';
 import {
@@ -262,6 +263,9 @@ function normalizeReplayUrl(url) {
         let hostname = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
         if (hostname === 'twitter.com') hostname = 'x.com';
         const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+        const id = parsed.searchParams.get('id');
+        if (hostname === 'news.ycombinator.com' && pathname === '/item' && /^\d+$/.test(id)) return hostname + pathname + '?id=' + id;
+        if (hostname === 'developers.openai.com' && pathname === '/codex/changelog' && /^#codex-[\w-]+$/.test(parsed.hash)) return hostname + pathname + parsed.hash;
         return `${hostname}${pathname}`.toLowerCase();
     } catch {
         return String(url).trim().toLowerCase().replace(/\/+$/, '');
@@ -380,8 +384,11 @@ function extractPreviousDailyReplayItems(markdown) {
         seen.add(urlKey);
 
         const title = /^(链接|link|image)$/i.test(rawTitle) ? '' : rawTitle;
+        const headline = content.slice(Math.max(0, match.index - 1200), match.index)
+            .split(/^##[ \t]/m).pop().split(/^###[ \t]/m).slice(1).pop()?.split('\n')[0].trim();
         items.push({
             title,
+            ...(headline ? { headline } : {}),
             url,
             urlKey,
             titleKey: normalizeReplayTitle(title),
@@ -1444,6 +1451,7 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
     }
 
     let selection = buildDailyPromptSelection(allUnifiedData, env);
+    let openAiUpdates = [], authorPosts = [], social = [];
     if (options.groundDailyNews) {
         // Fetch independently from grounding. Never write radar stories to the shared cache.
         const [grounded, radar] = await Promise.all([
@@ -1455,27 +1463,43 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
             debugInfo.dailyRadar = radar.stats;
             allUnifiedData = { ...allUnifiedData, news: [...(allUnifiedData.news || []), ...radar.items] };
         }
+        // Only the main daily sees the verified originals, never the shared news cache.
+        if (dateStr === getISODate()) {
+            let pack;
+            try {
+                pack = await getFromKV(env.DATA_KV, dateStr + '-daily-authors');
+                debugInfo.dailyAuthorSources = { cached: Boolean(pack) };
+                if (!pack && options.skipSourceCacheWrite) pack = await fetchDailyAuthors();
+            } catch { debugInfo.dailyAuthorSources = { skipped: true }; }
+            try {
+                const merged = mergeProductNews(allUnifiedData.news || [], pack, radar?.productPosts || [], replayItems);
+                const authors = authorCandidates(merged.eligible);
+                social = authors.social;
+                openAiUpdates = authors.updates;
+                allUnifiedData = { ...allUnifiedData, news: merged.news };
+                debugInfo.dailyProducts = merged.stats;
+                Object.assign(debugInfo.dailyAuthorSources, { updates: authors.updates.length, errors: pack?.errors });
+            } catch { debugInfo.dailyAuthorSources = { skipped: true }; }
+        }
         selection = buildDailyPromptSelection(allUnifiedData, env);
-        if (radar) debugInfo.dailyRadar.selected = radar.items.filter(item =>
-            selection.selectedContentItems.some(text => text.includes('Url: ' + item.url))).length;
+        const selected = new Set(selection.selectedContentItems.map(text => text.match(/^Url: (.+)$/m)?.[1]));
+        if (radar) debugInfo.dailyRadar.selected = allUnifiedData.news.filter(item =>
+            (item.details?.radarScore || item.details?.viaRadar) && selected.has(item.url)).length;
+        if (debugInfo.dailyProducts) debugInfo.dailyProducts.selected = allUnifiedData.news.filter(item =>
+            item.details?.sourceKind === 'daily-product' && selected.has(item.url)).length;
         debugInfo.dailyArticleGrounding = {
             grounded: grounded.grounded, replaced: grounded.replaced,
             requests: grounded.requests, rows: grounded.rows,
         };
     }
-    // Rank supplementary posts separately so they never raise a quota or displace TOP.
-    let openAiUpdates = [], authorPosts = [];
-    if (options.groundDailyNews && dateStr === getISODate()) {
+    // Non-product commentary fills spare social slots only.
+    if (social.length) {
         try {
-            const cached = await getFromKV(env.DATA_KV, dateStr + '-daily-authors');
-            const pack = cached || (options.skipSourceCacheWrite ? await fetchDailyAuthors() : null);
-            const { social, updates } = authorCandidates(pack?.items || []);
-            openAiUpdates = updates;
             const { filteredItems } = filterItemsAgainstPreviousDaily(social, replayItems);
             const existing = [...selection.selectedContentItems, ...selection.dailyFunContentItems].join('\n').toLowerCase();
             const fresh = filteredItems.filter(item => !existing.includes('/' + item.authors.slice(1) + '/status/'));
             if (fresh.length) authorPosts = buildDailyPromptSelection({ socialMedia: fresh }, env).selectedContentItems;
-            debugInfo.dailyAuthorSources = { cached: Boolean(cached), social: authorPosts.length, updates: updates.length, errors: pack?.errors };
+            debugInfo.dailyAuthorSources.social = authorPosts.length;
         } catch {
             debugInfo.dailyAuthorSources = { skipped: true };
         }
@@ -3146,6 +3170,10 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     debugInfo.dailyValidationPassed = validation.ok;
     if (debugInfo.dailyRadar) {
         Object.assign(debugInfo.dailyRadar, radarCoverage(dailySummaryMarkdownContent, allUnifiedData.news));
+    }
+    if (debugInfo.dailyProducts) {
+        Object.assign(debugInfo.dailyProducts, radarCoverage(dailySummaryMarkdownContent, allUnifiedData.news,
+            item => item.details?.sourceKind === 'daily-product'));
     }
     debugInfo.dailyValidationIssues = validation.issues;
     debugInfo.dailyValidationWarnings = validation.warnings || [];

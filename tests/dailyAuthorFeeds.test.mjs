@@ -64,6 +64,7 @@ test('a slow or failed feed never consumes the others: X lookup starts before th
       return log;
     }
     if (link.includes('grossretention.com')) return new Response('',{status:503});
+    if (link.startsWith('https://api.github.com/repos/')) return Response.json([]);
     if (link.includes('openai.com/news/')) return new Response('<rss></rss>');
     if (link.includes('codexreset-news.com')) return new Response('<a href="'+url+'">not a source</a>');
     assert.equal(new URL(link).host,'publish.x.com');
@@ -148,7 +149,8 @@ test('both prefetch paths share only the optional key; KV failures are non-fatal
   const kv = {get: key => store.get(key), put: (key, value) => store.set(key,value)};
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:false,errors:[]});
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:true,errors:[]});
-  assert.equal(calls.mock.callCount(),5);
+  // Three bounded release lookups are part of the same cached prefetch.
+  assert.equal(calls.mock.callCount(),8);
   assert.deepEqual(JSON.parse(store.get(day+'-daily-authors')).items,[tibo]);
   assert.deepEqual(await prefetchDailyAuthors({get:()=>null,put:()=>{throw Error('full');}},day),{skipped:true});
   assert.equal(store.get(day+'-socialMedia'),'[]');

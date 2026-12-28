@@ -1,10 +1,11 @@
 import { stripHtml } from './helpers.js';
 import { getFromKV, storeInKV } from './kv.js';
+import { PRODUCT_POSTS, RELEASES, releaseEntries } from './dailyProductSignals.js';
 
 // Indexes supply post IDs, never copy or authority. Only X supplies the text.
 const PEOPLE = ['emollick', 'simonw', 'fchollet'];
 const STAFF = ['thsottiaux', 'OpenAI', 'OpenAIDevs'];
-const HANDLES = [...PEOPLE, ...STAFF];
+const HANDLES = [...PEOPLE, ...PRODUCT_POSTS.keys()];
 const AI_TOPIC = /\b(?:ai|llms?|gpt|astra|openai|chatgpt|claude|codex|agents?|keras|inference|reasoning|gemini|deepseek|anthropic)\b/i;
 const HOUR = 3600000;
 const current = (ms, now) => ms <= now && ms > now - 48 * HOUR;
@@ -14,7 +15,8 @@ const plain = html => stripHtml(html.replace(/<br\s*\/?>/gi, ' '))
   .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 async function read(url, signal, limit) {
-  const response = await fetch(url, { signal, redirect: 'manual' });
+  const headers = url.startsWith('https://api.github.com/') ? { 'User-Agent': 'Aivora-Daily', Accept: 'application/vnd.github+json' } : {};
+  const response = await fetch(url, { signal, redirect: 'manual', headers });
   if (!response.ok) {
     response.body?.cancel().catch(() => {});
     throw new Error('public feed HTTP ' + response.status);
@@ -101,6 +103,7 @@ export async function fetchDailyAuthors(now = Date.now()) {
     const selected = label === 'tibo'
       ? posts.filter(p => p.handle === 'thsottiaux').slice(0, 2)
       : [posts.find(p => STAFF.includes(p.handle) && p.handle !== 'thsottiaux'),
+        posts.find(p => PRODUCT_POSTS.has(p.handle) && !STAFF.includes(p.handle)),
         ...PEOPLE.map(name => posts.find(p => p.handle === name))].filter(Boolean);
     return Promise.all(selected.map(async post => {
       const link = 'https://twitter.com/' + post.handle + '/status/' + post.id;
@@ -110,13 +113,19 @@ export async function fetchDailyAuthors(now = Date.now()) {
     }));
   };
   try {
-    const [official, news, tibo, authors] = await Promise.all([
+    const [official, news, tibo, authors, ...releases] = await Promise.all([
       get('changelog', 'https://learn.chatgpt.com/docs/changelog/rss.xml', 96000).then(xml => changelogEntries(xml, now)),
       get('newsroom', 'https://openai.com/news/rss.xml', 64000).then(xml => changelogEntries(xml, now)),
       collect('tibo', 'https://www.codexreset-news.com/tibo?lang=en'),
       collect('authors', 'https://grossretention.com/on-x'),
+      ...Array.from(RELEASES.keys(), async repo => {
+        const raw = await get(repo, 'https://api.github.com/repos/' + repo + '/releases?per_page=3', 1500000);
+        if (!raw) return [];
+        try { return releaseEntries(repo, JSON.parse(raw), now); }
+        catch { errors.push(repo); return []; }
+      }),
     ]);
-    return { items: [...official, ...news, ...tibo, ...authors].filter(Boolean), errors };
+    return { items: [...official, ...news, ...tibo, ...authors, ...releases.flat()].filter(Boolean), errors };
   } finally {
     clearTimeout(timer);
   }

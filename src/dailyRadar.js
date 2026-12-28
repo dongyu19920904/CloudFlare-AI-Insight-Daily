@@ -3,6 +3,8 @@ import { extractDailyMarkdownLinks, extractNumberedDailyItems } from './dailyMar
 import { extractDailyArticleEvidence } from './dailyNewsGrounding.js';
 import { stripHtml } from './helpers.js';
 import { isSimilarReplayTitle, normalizeReplayUrl } from './dailyPromptSelection.js';
+import { verifiedPost } from './dailyAuthorFeeds.js';
+import { PRODUCT_POSTS } from './dailyProductSignals.js';
 
 // LearnPrompt supplies discovery keys only. Never request a URL from its JSON.
 const BRIEF = 'https://news.learnprompt.pro/data/daily-brief.json';
@@ -21,11 +23,21 @@ const FEEDS = [
   { name: 'WIRED', url: 'https://www.wired.com/feed/rss', path: /^www\.wired\.com\/story\/[a-z0-9-]+$/, media: true },
 ];
 const HOUR = 3600000;
+const AIBASE = 'https://www.aibase.com/zh/news';
 
 function storyKey(value) {
   try {
     const u = new URL(value);
     if (u.protocol !== 'https:' || u.username || u.password || u.port) return '';
+    if (u.hostname === 'www.aibase.com' && /^\/(?:zh\/)?news\/\d+$/.test(u.pathname)) {
+      return 'www.aibase.com/news/' + u.pathname.split('/').pop();
+    }
+    if (u.hostname === 'news.ycombinator.com' && u.pathname === '/item') {
+      const id = u.searchParams.get('id');
+      return /^\d+$/.test(id) ? 'news.ycombinator.com/item?id=' + id : '';
+    }
+    const post = /^(?:twitter|x)\.com\/(\w+)\/status\/(\d{18,20})\/?$/i.exec(u.hostname + u.pathname);
+    if (post) return 'x.com/' + post[1].toLowerCase() + '/status/' + post[2];
     return (u.hostname + u.pathname.replace(/\/+$/, '')).replace(/^blog\.github\.com\//, 'github.blog/');
   } catch { return ''; }
 }
@@ -51,6 +63,40 @@ async function boundedText(response, maxBytes) {
 
 function replayKey(item) {
   return (item.urlKey || normalizeReplayUrl(item.url)).replace(/^blog\.github\.com\//, 'github.blog/');
+}
+
+// The Chinese and default pages share an article ID. Cross-check the publisher's
+// own list, canonical, headline and dated article, not a radar translation.
+async function readAibase(keys, known, get, now) {
+  if (![...keys].some(key => /^www\.aibase\.com\/news\/\d+$/.test(key))) return null;
+  const seen = new Set(known.map(item => storyKey(item.url)));
+  const index = await get(AIBASE, 600000);
+  const match = [...index.matchAll(/<a\b[^>]*\bhref="\/(?:zh\/)?news\/(\d{1,10})"/gi)]
+    .find(([,id]) => keys.has('www.aibase.com/news/' + id) && !seen.has('www.aibase.com/news/' + id));
+  if (!match) return null;
+  const url = AIBASE + '/' + match[1];
+  const html = await get(url, 800000);
+  const canonical = html.match(/<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/i)?.[1];
+  if (canonical !== url && canonical !== url.slice(8)) return null;
+  const title = stripHtml(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '').trim();
+  if (!title || known.some(other => isSimilarReplayTitle(title, other.title))) return null;
+  for (const [,frame] of html.matchAll(/<script>self\.__next_f\.push\((\[1,"[^\n]*?"\])\)<\/script>/g)) {
+    if (!frame.includes('\\"article\\":{')) continue;
+    const record = JSON.parse(frame)[1].split('"article":')[1]?.split('}}]')[0];
+    if (!record || !record.startsWith('{"Id":')) continue;
+    const article = JSON.parse(record + '}');
+    const date = Date.parse(article.addtime);
+    if (String(article.Id) !== match[1] || article.title !== title || !/(?:Z|[+-]\d\d:\d\d)$/.test(article.addtime) ||
+        !(date <= now && now - date < 48 * HOUR)) continue;
+    const description = stripHtml(article.summary || '').replace(/\s+/g,' ').trim().slice(0,850);
+    if (description.length < 90 || !/智能体|模型|人工智能|ChatGPT|Codex|Claude|Gemini|DeepSeek|Grok|OpenAI/i.test(title)) continue;
+    if (/爆料|传闻|疑似|网传|据传|或将|泄露/.test(title)) continue;
+    const practical = /上线|发布|新增|降价|开放|调整|下线|支持|恢复/.test(title);
+    if (!practical && !/实测|对比|实验|评测|测试|基准/.test(description)) continue;
+    return { type:'news', url, source:'AIbase', title, description, published_date:new Date(date).toISOString(),
+      details:{ sourceKind:'radar-media', radarScore:practical ? 32 : 16 } };
+  }
+  return null;
 }
 
 function sourceEntries(xml, feed) {
@@ -141,10 +187,35 @@ export async function loadDailyRadar(existing, previous = [], {
   ]);
   stats.brief = brief?.size || 0;
   stats.day = day?.size || 0;
-  if (!brief && !day) return { items: [], stats: { ...stats, status: signal.aborted ? 'timeout' : 'invalid-or-stale' } };
+  if (signal.aborted && !brief && !day) return { items: [], stats: { ...stats, status: 'timeout' } };
   const keys = new Set([...(brief || []), ...(day || [])]);
   const items = [];
   const known = [...existing, ...previous];
+  const chinese = !signal.aborted && readAibase(keys, known, get, now).catch(() => { stats.failedFeeds++; return null; });
+  // An index may identify a post; the publisher must supply its body and identity.
+  // Only two lookups, inside the existing radar deadline. Never fetch an index URL.
+  const posts = new Map();
+  const quoted = existing.map(row => storyKey(String(row?.description || '').match(/\bLink:\s*(https:\/\/(?:x|twitter)\.com\/\w+\/status\/\d+)\s*$/i)?.[1])).filter(Boolean);
+  for (const key of new Set([...quoted, ...keys])) {
+    if (signal.aborted) break;
+    const match = /^x\.com\/(\w+)\/status\/(\d{18,20})$/.exec(key);
+    if (!match || previous.some(row => storyKey(row.url) === key)) continue;
+    const handle = [...PRODUCT_POSTS.keys()].find(h => h.toLowerCase() === match[1]);
+    if (!handle) continue;
+    const time = Number(BigInt(match[2]) >> 22n) + 1288834974657;
+    if (time > now || now - time >= 48 * HOUR) continue;
+    const post = { handle, id: match[2], time, featured: brief?.has(key), fromIndex: keys.has(key) };
+    const first = posts.get(handle);
+    if (!first || (!first.featured && time > first.time)) posts.set(handle, post);
+  }
+  const verified = Promise.all([...posts.values()].slice(0, 2).map(async post => {
+    try {
+      const link = 'https://twitter.com/' + post.handle + '/status/' + post.id;
+      const raw = await get('https://publish.x.com/oembed?url=' + encodeURIComponent(link) + '&omit_script=true', 24000);
+      const verifiedItem = verifiedPost(post, JSON.parse(raw), now);
+      return verifiedItem && { ...verifiedItem, fromIndex: post.fromIndex };
+    } catch { stats.failedFeeds++; return null; }
+  }));
   for (const feed of FEEDS) {
     if (!pending.has(feed)) continue;
     try {
@@ -196,12 +267,20 @@ export async function loadDailyRadar(existing, previous = [], {
       stats.articlesRead++;
     } catch { /* Keep the dated publisher excerpt. */ }
   }));
-  return { items, stats: { ...stats, added: items.length, status: 'ok' } };
+  const productPosts = (await verified).filter(Boolean);
+  const article = await chinese;
+  if (article && !items.some(item => isSimilarReplayTitle(item.title, article.title))) {
+    items.push(article);
+    stats.matched++;
+  }
+  stats.verifiedPosts = productPosts.filter(item => item.fromIndex).length;
+  stats.verifiedQuotes = productPosts.length - stats.verifiedPosts;
+  return { items, productPosts, stats: { ...stats, added: items.length, status: brief || day ? 'ok' : 'invalid-or-stale' } };
 }
 
 // Count links in the finished editorial sections, not in the prompt, FAQ or footer.
-export function radarCoverage(markdown, news = []) {
-  const candidates = new Map(news.filter(item => item.details?.radarScore)
+export function radarCoverage(markdown, news = [], matches = item => item.details?.radarScore || item.details?.viaRadar) {
+  const candidates = new Map(news.filter(matches)
     .map(item => [storyKey(item.url), item.source]));
   const body = markdown.split(/^##[ \t]+[^\n]*(?:相关问题|FAQ|AI\s*趣闻)/mi)[0];
   const focus = body.split(/(?=^##[ \t]+)/m).find(section => /^##[ \t]+[^\n]*今日焦点/.test(section));

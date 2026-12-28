@@ -132,6 +132,12 @@ export function getDailyEditorialPriority(item, referenceTime = NaN) {
       } else if (!roundup) priority += hours <= 12 ? 10 : 4;
     }
     // Prefer a concrete workflow with a visible result over a generic tools list.
+    if (!official && /下个版本|开发差不多|还在打磨|马上开源|正在申请|即将开放|计划推出|尚未上线|coming soon/i.test(text)) priority -= 18;
+    if (!official && /吓哭|真没法活|震惊|史诗级|炸裂|炸锅|遥遥领先|太强了/.test(titleOf(item))) priority -= 24;
+    if (/排查|实测|对照|复现/.test(text) && /解决了|验证|前后|对比|耗时|成本|反馈/.test(text)) priority += 8;
+    if (!official && /能把|可以|支持|一键|直接|导出|一站式/.test(text) &&
+        /部署|发布上线|订阅|导入|导出|快捷键|设置[里中]|解决了|恢复|对照测试/.test(text) &&
+        /在.{1,20}(?:对话|菜单|设置|页面)|打开|点击|输入|网址|按下|选择|复制|右键|上传/.test(text)) priority += 16;
     if (/操作步骤|制作流程|复现步骤|实测对比|前后对比|实测过程|优缺点速查|终于不用|跑通/.test(text) &&
         /对照|对比图|截图|效果|耗时|生成|导出|部署|复制粘贴|细节/.test(text)) priority += 8;
     if (/什么原因[？?]|你们也是这样吗|求助|提示有更新/.test(text) && !official) priority -= 18;

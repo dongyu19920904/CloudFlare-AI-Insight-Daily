@@ -2,6 +2,7 @@ import { normalizeMarkdownMediaUrl, stripHtml } from "./helpers.js";
 import { isUsableDailyMediaUrl } from "./dailySectionSanitizer.js";
 import { isDailySourceUrl } from "./dailyMarkdownItems.js";
 import { normalizeGithubProjectUrl } from "./githubTopProjectDedupe.js";
+import { isProductReleaseUrl } from './dailyProductSignals.js';
 import { isOfficialAccountOpportunityUrl } from "./accountOpportunityUtils.js";
 import { extractTelegramDailyImageCandidate } from "./dailyTelegramImageArchive.js";
 import {
@@ -93,7 +94,7 @@ function isDirectSocialPostUrl(url) {
 
 export function inferDailyPromptSourceType(item) {
   const sourceType = item?.type || "";
-  if (sourceType === "news" && isDirectSocialPostUrl(item?.url)) {
+  if (sourceType === "news" && item.details?.sourceKind !== 'daily-product' && isDirectSocialPostUrl(item?.url)) {
     return "socialMedia";
   }
   return sourceType;
@@ -107,6 +108,9 @@ export function normalizeReplayUrl(url) {
     let hostname = parsed.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
     if (hostname === "twitter.com") hostname = "x.com";
     const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    const id = parsed.searchParams.get('id');
+    if (hostname === 'news.ycombinator.com' && pathname === '/item' && /^\d+$/.test(id)) return hostname + pathname + '?id=' + id;
+    if (hostname === 'developers.openai.com' && pathname === '/codex/changelog' && /^#codex-[\w-]+$/.test(parsed.hash)) return hostname + pathname + parsed.hash;
     return `${hostname}${pathname}`.toLowerCase();
   } catch {
     return String(url).trim().toLowerCase().replace(/\/+$/, "");
@@ -325,7 +329,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
       candidate,
       funScore: scoreDailyFunCandidate(candidate),
     }))
-    .filter(({ candidate, funScore }) => !candidate.radarScore &&
+    .filter(({ candidate, funScore }) => !candidate.radarScore && !candidate.change &&
       candidate.sourceType !== "paper" && !candidate.isOfficialMajorModelLaunch &&
       !candidate.isFirstPartyMajorModelLaunch && funScore >= 55
     )
@@ -344,7 +348,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
 function collectStandaloneFunStories(buckets) {
   return ["socialMedia", "news"].flatMap(type => buckets.get(type) || [])
     .filter(item => {
-      if (item.radarScore || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
+      if (item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
       return story.length >= 35 &&
@@ -482,7 +486,7 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.url || "",
   ].join(" ");
 
-  return hasAiRelevanceSignal(text);
+  return Boolean(candidate.change) || hasAiRelevanceSignal(text);
 }
 
 function isDailyTrendingProjectCandidate(candidate) {
@@ -500,6 +504,9 @@ function isWelfareCandidateText(text) {
 
 function isUnverifiedProviderQuotaChange(candidate) {
   const headline = `${candidate?.title || ""} ${candidate?.description || ""}`;
+  if (!candidate.change && /\b(?:Codex|ChatGPT|Claude|Gemini)\b/i.test(headline) &&
+      /(?:就|终于|即将|等着|据说|快|又)要重置|(?:传闻|听说|据说|可能).{0,15}(?:额度|限额).{0,6}重置|reset lands before/i.test(headline) &&
+      !isOfficialAccountOpportunityUrl(candidate.url)) return true;
   if (/(?:有没有人|有人也|你们的|大家的|是不是|求证)/.test(candidate.title) &&
       /\b(?:codex|chatgpt|openai|claude|gemini|cursor)\b/i.test(headline) &&
       /重置|额度恢复|限额恢复/.test(headline) && !isOfficialAccountOpportunityUrl(candidate.url)) return true;
@@ -552,7 +559,7 @@ function getDailyPromptEntityCountKey(candidate) {
 
 function isProjectLikeDailyPromptCandidate(candidate) {
   // A GitHub product release is not a github.com/owner/repo project.
-  if (candidate?.radarChangelog) return false;
+  if (candidate?.radarChangelog || candidate?.productRelease) return false;
   const text = [
     candidate?.sourceType || "",
     candidate?.title || "",
@@ -618,6 +625,8 @@ function buildDailyPromptCandidate(item) {
   const mediaPlaceholders = extractMediaPlaceholdersFromHtml(stableContentHtml);
   const itemHasMedia = mediaPlaceholders.length > 0;
   const articleEvidence = item.details?.articleEvidence;
+  const change = item.details?.sourceKind === 'daily-product' ? item.details.change : '';
+  const productRelease = change === 'release' && isProductReleaseUrl(item.url);
   const radarSummary = item.details?.sourceKind === 'radar-official' && !articleEvidence?.excerpt;
   const radarMedia = item.details?.sourceKind === 'radar-media';
   const factualContentHtml = stableContentHtml.replace(/<img\b[^>]*>|<video\b[^>]*>[\s\S]*?<\/video>/gi, '');
@@ -637,7 +646,12 @@ function buildDailyPromptCandidate(item) {
       const caseStudy = radarSummary && item.url.startsWith('https://openai.com/business/customer-stories/');
       const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
       itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${plainTextContent}`;
-      if (radarMedia) {
+      if (change) {
+        itemText += '\nEvidence Scope: ' + (productRelease
+          ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '这是具体的产品变更，不是日榜仓库。保留版本号，说明使用者怎样验证。'
+          : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
+          : '产品团队原文。区分演示、灰度与全量；只给原文支持的操作，不补价格、额度和资格。');
+      } else if (radarMedia) {
         itemText += "\nEvidence Scope: 媒体报道，非官方声明。注明媒体，只写原文能证明的范围，不补套餐、地区、额度或效果。报道日期不等于实验或上线日期。对比实验写清谁评谁、比的是什么，不把偏好比例当准确率。";
       } else if (radarSummary) {
         itemText += "\nEvidence Scope: 仅有官方摘要，非全文。只写摘要明示的动作与限制，不推断审批条件、适用范围或效果。";
@@ -722,6 +736,8 @@ function buildDailyPromptCandidate(item) {
     url: item.url,
     publisherKey: getDailyPublisherKey(item),
     sharedArticle,
+    change,
+    productRelease,
     radarScore: item.details?.radarScore || 0,
     radarChangelog: item.details?.sourceKind === 'radar-official' &&
       /^https:\/\/(?:blog\.github\.com|github\.blog)\/changelog\//i.test(item.url),
@@ -843,7 +859,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (candidate.sourceType === 'project' &&
           /防检测(?:指纹)?浏览器|anti[- ]?detect(?:ion)?\s+(?:fingerprint\s+)?browser/i.test(
             [item.title, item.description, stripHtml(item.details?.content_html || '')].join(' '))) continue;
-      if (candidate.sourceType !== "project" && normalizeGithubProjectUrl(candidate.url)) continue;
+      if (candidate.sourceType !== "project" && normalizeGithubProjectUrl(candidate.url) && !candidate.productRelease) continue;
       if (!isAiRelevantDailyPromptCandidate(candidate)) {
         rejectedNonAiCount += 1;
         continue;
@@ -867,6 +883,14 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       const telegramImage = extractTelegramDailyImageCandidate(item);
       if (telegramImage) telegramImageCandidates.push(telegramImage);
       candidate.editorialPriority = getDailyEditorialPriority(candidate, editorialTime);
+      if (candidate.change && !candidate.isWelfare) {
+        // A first-party, actionable change can compete, but doesn't buy a fixed slot.
+        const age = editorialTime - Date.parse(candidate.published_date);
+        if (age < 0 || !(age < 48 * 3600000)) continue;
+        const priority = candidate.change === 'reset' ? 85 : candidate.productRelease
+          ? (item.details.preview ? 24 : 42) : 68;
+        candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
+      }
       candidate.score = scoreDailyPromptCandidate(candidate);
 
       if (!buckets.has(candidate.sourceType)) {
@@ -1086,7 +1110,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
   );
   const selectedMediaCount = orderedSelectedCandidates.filter((candidate) => candidate.itemHasMedia).length;
   const allowedTopGithubProjectUrls = orderedSelectedCandidates
-    .filter((candidate) => isDailyTrendingProjectCandidate(candidate))
+    .filter((candidate) => isDailyTrendingProjectCandidate(candidate) || candidate.productRelease)
     .map((candidate) => candidate.url)
     .filter(Boolean);
   const dailyFunCandidateSamples = dailyFunCandidates

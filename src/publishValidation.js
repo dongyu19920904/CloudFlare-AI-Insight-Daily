@@ -9,6 +9,7 @@ const COMMON_FAILURE_PATTERNS = [
 ];
 
 import { normalizeGithubProjectUrl } from "./githubTopProjectDedupe.js";
+import { isProductReleaseUrl } from './dailyProductSignals.js';
 import { dailyInlineLinkRanges, extractNumberedDailyItems } from "./dailyMarkdownItems.js";
 import { collectDailyWritingStyleWarnings } from "./dailyWritingQuality.js";
 import { validateOpportunityAivoraLinks } from "./opportunityAivoraLinkPolicy.js";
@@ -414,8 +415,10 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
   const minimumIndustryItems = Math.max(0, Number(options.minimumIndustryItems) || 0);
   const minimumTopicSections = Math.max(0, Number(options.minimumTopicSections) || 0);
   const enforceTopGithubProjectAllowlist = Boolean(options.enforceTopGithubProjectAllowlist);
+  const releases = new Set((options.allowedTopGithubProjectUrls || []).filter(isProductReleaseUrl));
   const allowedTopGithubProjectKeys = new Set(
     (options.allowedTopGithubProjectUrls || [])
+      .filter(url => !releases.has(url))
       .map((url) => normalizeGithubProjectUrl(url))
       .filter(Boolean)
   );
@@ -474,7 +477,7 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
   }
 
   const topOpenSourceProjectCount = topItems.filter((item) =>
-    isOpenSourceProjectContext(item.context, item.url),
+    !releases.has(item.url) && isOpenSourceProjectContext(item.context, item.url),
   ).length;
   if (topOpenSourceProjectCount > 1) {
     issues.push("Daily TOP must contain at most one GitHub/open-source project item");
@@ -486,6 +489,7 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
 
   if (enforceTopGithubProjectAllowlist) {
     const disallowedGithubTopProjects = topItems.filter((item) => {
+      if (isProductReleaseUrl(item.url)) return !releases.has(item.url);
       const urlKey = normalizeGithubProjectUrl(item.url);
       if (!urlKey) return false;
       return !allowedTopGithubProjectKeys.has(urlKey);
@@ -578,6 +582,7 @@ function collectDailyStructureIssues(pageMarkdown, options = {}) {
   }
   if (enforceTopGithubProjectAllowlist) {
     const disallowedOpenSourceProject = openSourceLinks.some((link) => {
+      if (isProductReleaseUrl(link.url)) return true;
       const urlKey = normalizeGithubProjectUrl(link.url);
       return urlKey && !allowedTopGithubProjectKeys.has(urlKey);
     });

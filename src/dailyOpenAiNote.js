@@ -1,5 +1,5 @@
 // Only quote scope that the source explicitly establishes. No inferred reset or entitlement.
-function usageNote(item) {
+export function usageNote(item) {
   const { handle, description, url } = item;
   const text = description.replace(/\s+/g, ' ').replace(/’/g, "'").trim();
   if (/\b(?:roll(?:s|ed|ing)?\b[^.!?]{0,100}\bback|rollback|revert(?:ed|ing)?|withdrawn|withdrew|cancel(?:l?ed)?|postponed|paused|temporarily disabled|no longer|correction|retracted)\b/i.test(text)) return;
@@ -43,7 +43,7 @@ function usageNote(item) {
     const plan = reset[3] ? reset[3][0].toUpperCase() + reset[3].slice(1).toLowerCase() + ' ' : '';
     const otherPlans = ['plus', 'pro', 'business', 'team', 'enterprise'].filter(p => p !== reset[3]?.toLowerCase());
     const scope = plan ? '(?!\\s*(?:' + otherPlans.join('|') + ')\\b)' : '';
-    return { rank: 3, topic: new RegExp(name + scope + '.{0,35}(?:重置|limits? reset)|重置.{0,20}' + name + scope, 'i'),
+    return { rank: 3, reset: name + ' ' + plan + '额度重置', topic: new RegExp(name + scope + '.{0,35}(?:重置|limits? reset)|重置.{0,20}' + name + scope, 'i'),
       title: name + ' ' + plan + '额度重置，轮到你的账号了吗？',
       fact: speaker + '提到了[' + name + ' ' + plan + '额度重置](' + url + ')。',
       action: '先核对原帖适用的套餐，再看自己账号的剩余额度。不要把重置消息当成个人到账通知。' };
