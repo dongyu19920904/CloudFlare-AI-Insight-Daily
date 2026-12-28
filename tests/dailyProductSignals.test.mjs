@@ -324,6 +324,11 @@ test('reader updates need the dated publisher text, not a teaser, a launch rumou
   const hit=update();
   assert.equal(hit[0].url,it);
   assert.match(top(productNews(hit,[],now))[0],/媒体报道，须署名/);
+  const launch=productNews(hit,[],now);
+  assert.equal(top(launch.concat(productNews([deploy],[],now)))[0].includes(it),true);
+  assert.equal(top([{...launch[0],published_date:ago(24)}]).length,0);
+  const many=select(launch.concat(Array.from({length:16},(_,i)=>news(i))));
+  assert.match(buildDailyGenerationPromptInput(many.selectedContentItems,many.dailyFunContentItems),/交稿顺序核对/);
   for(const bad of [update('被曝'+title),update(title,title),update(title,desc,it+'?ref=1'),
     update(title,desc,it,24),update(title,desc,it,-1),update(title,'这只是网友猜测。'.repeat(13))])assert.deepEqual(bad,[]);
   const mobile='https://www.androidauthority.com/rabbit-r1-free-ai-features-subscription-3750135/';

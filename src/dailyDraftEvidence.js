@@ -11,7 +11,17 @@ const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
 function readerLead(item, url) {
   const evidence = summary(item);
   const label = item.match(/^Source: (@?[\p{L}\d_]{1,30})$/mu)?.[1];
-  if (!url || !evidence || sourceUrl(item) !== url || !label) return null;
+  if (!url || !evidence || sourceUrl(item) !== url) return null;
+  // One-line library release notes document a new API, not a safe upgrade path.
+  const hook = evidence.match(/^(?:✨\s*)?Add ([\w.-]{2,20}) support with ([A-Za-z_]\w{1,30}\.\w{2,30}\(\)) and ([\w.-]{2,30})\.$/);
+  const lib = item.match(/^News Title: ([\w.-]+) (v?\d+(?:\.\d+){1,3}) 版本说明$/m);
+  if (lib && hook && /^Source: GitHub Releases$/m.test(item) && /^Evidence Scope: 只谈该版本/m.test(item) &&
+      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/tag\//.test(url) && url.endsWith('/'+lib[2])) {
+    return [lib[1] + ' 接入 ' + hook[1] + '，从哪个方法开始？',
+      '**先找入口，别急着升级线上服务。** ' + lib[1] + ' **' + lib[2] + '** [新增了 ' + hook[1] + ' 支持](' + url +
+      ') 🔌。版本说明列出 \x60' + hook[2] + '\x60 和 **' + hook[3] + '**。不妨先在测试项目里查这个方法。找得到入口，不等于已有接口都能直接用。'];
+  }
+  if (!label) return null;
   const reply = evidence.match(/\btest on some ([A-Za-z][\w .-]{1,26}) accounts to help us catch account farms and people who resell access\b/i);
   if (reply && /^Evidence Scope: 当事人回应/m.test(item) &&
       label.startsWith('@') && url.toLowerCase().startsWith('https://x.com/' + label.slice(1).toLowerCase() + '/status/') &&
@@ -98,7 +108,7 @@ function scopeNews(text, source) {
     }
     if (!/console|dashboard|menu|control panel|入口|控制台/i.test(evidence)) {
       text = text.replace(/，无需额外手动操作。/g, '。')
-        .replace(/(?:想试的用户|用户|开发者)可(?:以)?在[^。\n[\]]{1,35}控制台[^。\n[\]]{1,24}入口(?:\*\*)?。/g,'');
+        .replace(/(?:想试的用户|用户|开发者)可(?:以)?(?:在|进入)[^。\n[\]]{1,35}控制台[^。\n[\]]{1,24}(?:入口|选项是否已出现)(?:\*\*)?。/g,'');
     }
     if (/\bsome presents\b.*\bcoolest\b/i.test(evidence)) {
       text = text.replace(/将为假期内构建并分享应用的用户提供奖励/g, '会给部分假期里分享出色作品的用户送礼物');
@@ -335,6 +345,23 @@ function citationClues(text) {
 
 // Only use the actual TOP pool. A replacement may have changed the order, and
 // media URLs, alt text and prompt instructions are not citation evidence.
+// A model sometimes turns a version in an article slug (e.g. 6-2) into 6.2.
+// Match only one known path on the same host. Never guess a URL or change a media link.
+function restoreVersionSlugs(markdown, items) {
+  const urls = new Set(items.map(sourceUrl).filter(Boolean));
+  const pathKey = url => url.replace(/(?<=\d)\.(?=\d)/g,'-');
+  const paths = [...urls].filter(url => /^https:\/\/[\w.-]+\/[\w./-]+$/.test(url));
+  for (const link of dailyInlineLinkRanges(markdown).reverse()) {
+    if (link.image || urls.has(link.url) || !/^https:\/\/[\w.-]+\/[\w./-]*\d\.\d[\w./-]*$/.test(link.url)) continue;
+    const candidates = paths.filter(url => url.split('/')[2] === link.url.split('/')[2] && pathKey(url) === pathKey(link.url));
+    if (candidates.length !== 1) continue;
+    const token = markdown.slice(link.start,link.end);
+    const index = token.lastIndexOf(link.url);
+    if (index > 0) markdown = markdown.slice(0,link.start+index) + candidates[0] + markdown.slice(link.start+index+link.url.length);
+  }
+  return markdown;
+}
+
 function restoreTopCitations(section, pool, used) {
   const missing = extractNumberedDailyItems(section).filter(story => !story.url);
   if (!missing.length) return section;
@@ -388,7 +415,9 @@ export function reviewDailyDraft(markdown, { topCandidateItems, dedupeReplacemen
   const pool = [...topCandidateItems, ...dedupeReplacementItems];
   const reserved = allocation.reserved.news;
   // A draft may cite a social candidate in TOP. Check that citation without promoting it into the TOP pool.
-  const sources = new Map([...socialSectionItems, ...pool, ...reserved].map(item => [key(sourceUrl(item)), item]));
+  const evidenceItems = [...socialSectionItems, ...pool, ...reserved];
+  markdown = restoreVersionSlugs(markdown, evidenceItems);
+  const sources = new Map(evidenceItems.map(item => [key(sourceUrl(item)), item]));
   const used = new Set(extractDailyMarkdownLinks(markdown).map(link => key(link.url)));
   const sections = markdown.split(/(?=^##[ \t])/m).map(section => {
     if (/^##[^\n]*今日焦点/.test(section)) return alignLeadOrder(restoreTopCitations(section, pool, used), topCandidateItems);

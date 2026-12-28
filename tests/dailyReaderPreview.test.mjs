@@ -169,6 +169,19 @@ test('product post supports deployment, not extra invitation terms or an inferre
   assert.equal(scopeDailyClaims(draft,[src.replace('deploy apps','deploy apps from menu')]),draft);
 });
 
+test('a short release note is not a verified installation recipe and never guarantees compatibility',()=>{
+  const url='https://github.com/fastapi/fastapi/releases/tag/0.169.0';
+  const note='News Title: FastAPI 0.169.0 版本说明\nSource: GitHub Releases\nUrl: '+url+
+    '\nContent Summary: ✨ Add MCP support with app.mcp() and FastMCP.\nEvidence Scope: 只谈该版本。';
+  const story='## 今日焦点 TOP 10\n\n### 1. FastAPI\n\n**只需升级。** [发布说明]('+url+')。其他现有路由不受影响。';
+  const review=(s,item)=>reviewDailyDraft(s,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const fixed=review(story,note);
+  assert.match(fixed,/app\.mcp\(\)/);
+  assert.doesNotMatch(fixed,/只需升级|路由不受影响|pip install/);
+  assert.equal(review(fixed,note),fixed);
+  assert.equal(review(story,note.replace('Add MCP','Do not add MCP')),story);
+});
+
 test('a refusal is not an offer; select a different published writing exercise with a newly verified subscription', async () => {
   const incident='https://www.v2ex.com/t/1267891', study='https://example.org/study';
   const src=['News Title: Codex: 无法显示此回复，网络安全请求\nUrl: '+incident+'\nContent Summary: 每次都要新开对话。',
@@ -184,6 +197,22 @@ test('a refusal is not an offer; select a different published writing exercise w
     return Response.json({data:{slug:product.url.split('/').at(-1),title:{'zh-CN':product.name},is_sold_out:false,
       skus:[{is_active:true,is_sold_out:false,stock_status:'in_stock'}]}});
   };
+  // Dec 28 raw generation changed the version punctuation inside a URL.
+  // The study disappeared from the source join and the unused Go renewal was never checked.
+  const cited='https://the-decoder.com/ai-models-think-gpt-6-2-astra-is-hilarious-humans-dont/';
+  const bad=cited.replace('6-2','6.2');
+  const items=[src[0],src[1].replace(study,cited)];
+  const repair=(markdown,list=items)=>reviewDailyDraft(markdown,{topCandidateItems:list,
+    dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  const broken=draft.replace(study,bad)+'\n\n![caption]('+bad+')';
+  assert.equal((await loadDailyFaqSceneContext(broken,items,ctx,{verifyDelivery:true,fetchImpl})).scene,undefined);
+  const repaired=repair(broken);
+  assert.equal(repaired,broken.replace('('+bad+')','('+cited+')'));
+  assert.equal(repair(repaired),repaired);
+  const verified=await loadDailyFaqSceneContext(repaired,items,ctx,{verifyDelivery:true,fetchImpl});
+  assert.equal(verified.scene.product.url,products[2].url);
+  assert.equal(repair(broken.replaceAll('the-decoder.com','example.net')),broken.replaceAll('the-decoder.com','example.net'));
+  assert.equal(repair(broken,items.concat('Url: '+bad)),broken);
   const load=(items,context=ctx)=>loadDailyFaqSceneContext(draft,items,context,{verifyDelivery:true,fetchImpl});
   const selected=await load(src);
   assert.equal(selected.scene?.product.url,products[2].url);

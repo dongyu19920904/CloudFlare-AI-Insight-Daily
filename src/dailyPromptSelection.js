@@ -659,14 +659,15 @@ function buildDailyPromptCandidate(item) {
       const headline = caseStudy ? 'OpenAI 客户案例' : item.title;
       // A truncated conditional is not a promise. Keep the complete, attributed part.
       const excerpt = change === 'response' && /(?:…|\.{3})$/.test(plainTextContent)
-        ? plainTextContent.replace(/(?<=[.!?])\s+[^.!?]+(?:…|\.{3})$/, '') : plainTextContent;
+        ? plainTextContent.replace(/(?<=[.!?])\s+[^.!?]+(?:…|\.{3})$/, '')
+        : change === 'readerUpdate' ? plainTextContent.split(/价格方面[，：]|相关阅读[：:]/)[0].trim() : plainTextContent;
       itemText = `News Title: ${headline}\nSource: ${item.source || 'Unknown'}\nPublished: ${item.published_date}\nUrl: ${item.url}\nContent Summary: ${excerpt}`;
       if (change) {
         itemText += '\nEvidence Scope: ' + (productRelease
-          ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '这是具体的产品变更，不是日榜仓库。保留版本号，说明使用者怎样验证。'
+          ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '只挑影响最大的一项。标题先写哪个麻烦解决了，版本号放正文。给一个不碰生产数据的小测试，不写安装命令、只需升级、其他组件无影响等未经证明的结论。'
           : change === 'incident' ? '服务状态原文。先说受影响的人现在要检查什么。区分故障时间与更新日期，保留时区、已恢复状态和不要做的事；可能受影响不等于已丢失。'
           : change === 'response' ? '当事人回应。用 Source 的 @账号署名，不猜职务。区分做了什么、明确否认了什么、现在是否结束。不可推及所有账号、保证安全、补写未来承诺或升级成公司公告。'
-          : change === 'readerUpdate' ? '媒体报道，须署名。先写读者昨天能做和现在不同的那一步；区分 API 和客户端、产品首发和本次开放。举一个具体选择和取舍。不要转述未核对的收费金额，别写成官方公告。'
+          : change === 'readerUpdate' ? '媒体报道，须署名。推理档位用同一道题对照，先用哪档、什么情况再调高？权益变化写一项开始计量和一项仍不计量的功能。用量限制不是全部收费。只写资料明示的范围，不写价格、退款或购买承诺，不把报道日期当作上线日。'
           : change === 'comparison' ? '媒体榜单。写清统计期、一个具体任务与参照组。用户选工具该看哪一列？给一个同题比较的方法。不同赛道分数不可横比，入榜不等于发布。'
           : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
           : '产品团队原文。区分演示、灰度与全量；只给原文支持的操作，不补价格、额度和资格。');
@@ -909,8 +910,13 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (candidate.change && !candidate.isWelfare) {
         // A first-party, actionable change can compete, but doesn't buy a fixed slot.
         const age = editorialTime - Date.parse(candidate.published_date);
-        if (age < 0 || !(age < 48 * 3600000)) continue;
-        const priority = { incident:96, reset:85, response:80, comparison:55, readerUpdate:62 }[candidate.change] ??
+        if (age < 0 || !(age < 48 * 3600000) || (candidate.change === 'readerUpdate' && age >= 24 * 3600000)) continue;
+        // A new control with an actual choice can beat yesterday's commentary.
+        // Don't give an ordinary repost a second bonus for mentioning a model.
+        const choice = candidate.change === 'readerUpdate' && age < 12 * 3600000 &&
+          /推理强度|推理档位|推理模式|上下文长度|免费额度/.test(candidate.title) &&
+          /默认|建议|推荐|仅限/.test(candidate.description);
+        const priority = { incident:96, reset:85, response:80, comparison:55, readerUpdate:choice ? 104 : 62 }[candidate.change] ??
           (candidate.productRelease ? (item.details.preview ? 24 : age < 24 * 3600000 ? 60 : 42) : 68);
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }

@@ -535,5 +535,16 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     ].join("\n"));
   }
 
+  // Keep the actual assignment visible after the long reserve and project lists.
+  // Use short source identifiers, not another copy of full stories or URLs.
+  if (topCandidateItems.length === DAILY_TOP_TARGET && topCandidateItems.some(item =>
+      /^Evidence Scope: (?:媒体报道，须署名|只谈该版本|预发布版)/m.test(item))) {
+    const list = topCandidateItems.map((item,i) => {
+      const title = item.match(/^(?:News Title|Title): (.+)$/m)?.[1] || item.match(/^Source: (.+)$/m)?.[1] || '';
+      return (i + 1) + ' ' + title.trim().slice(0,34);
+    });
+    promptParts.push('【交稿顺序核对，不输出此表】今日焦点按下面的编号一一对应。只可用去重备用替换弱项。后面“栏目新闻”不得替代任何一条，尤其是第十条。链接逐字复制同号 Url，不能把网址里的连字符改成小数点。\n' +
+      list.join('\n') + '\n每条只写一个小故事：读者刚遇到的麻烦、原文的具体变化、能比较的一处结果。少说“建议关注”，多给输入和看点。短消息到事实就停，不补全套操作。标题用自然中文，别堆版本号。');
+  }
   return promptParts.join("\n");
 }
