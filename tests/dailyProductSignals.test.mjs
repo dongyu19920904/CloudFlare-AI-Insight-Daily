@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mergeProductNews, productNews, releaseEntries } from '../src/dailyProductSignals.js';
 import { fetchDailyAuthors, actionableIncidents, taskComparisons, readerUpdates } from '../src/dailyAuthorFeeds.js';
 import { buildDailyPromptSelection, getDailyPublisherKey, normalizeReplayUrl } from '../src/dailyPromptSelection.js';
-import { getDailyPromptPlan, buildDailyGenerationPromptInput } from '../src/dailyGenerationPromptInput.js';
+import { getDailyPromptPlan, buildDailyGenerationPromptInput, readerAngle } from '../src/dailyGenerationPromptInput.js';
 import { loadDailyRadar, radarCoverage } from '../src/dailyRadar.js';
 import { validateDailyPublication } from '../src/publishValidation.js';
 import { capNewsItemsWithPublisherDiversity } from '../src/newsSourceDiversity.js';
@@ -25,6 +25,37 @@ const news = (i, url = 'https://blog' + i + '.example.org/article') => ({
   url, title: 'AI 测试 ' + i, source: 'blog' + i, description: '实测 AI 处理文件。这里是工具的具体操作以及导出效果。', type: 'news', published_date: ago(2),
 });
 const select = rows => buildDailyPromptSelection({ news: rows }, {}, { now });
+
+test('plain feed days retain the writing assignment; angles belong to a single source', () => {
+  const stories = Array.from({length:10},(_,i) =>
+    'News Title: 智能应用' + i + '\nSource: publisher ' + i +
+    '\nUrl: https://source' + i + '.example.org/story\nContent Summary: ' +
+    (i === 3 ? '配音时遇到卡顿，排查发现导入文件过大，修改后恢复。'
+      : '编辑器公布了为配音工作提供帮助的新功能，后续将公布详情。'));
+  const input = buildDailyGenerationPromptInput(stories);
+  assert.match(input,/交稿顺序核对/);
+  assert.match(input,/4 智能应用3｜问题卡在哪一步/);
+  assert.equal(input.match(/｜问题卡在哪一步/g)?.length,1);
+  assert.equal(input.match(/https:\/\/source/g)?.length,10);
+  assert.doesNotMatch(buildDailyGenerationPromptInput(stories.slice(0,4)),/交稿顺序核对/);
+});
+
+test('angle follows evidence pairs, not a brand, a title, an asset or an imagined tutorial',()=>{
+  const pick = text => readerAngle('News Title: 新模型实测失败，免费额度\nContent Summary: '+text);
+  assert.match(pick('录音软件按每小时处理量计费，字幕翻译费用不含在内。'),/没算/);
+  assert.match(pick('编辑器新增了两种对齐模式，支持在工具菜单里切换。'),/哪一步/);
+  assert.match(pick('同一份录音分别做了两轮实测，记录两边各自的耗时。'),/条件/);
+  assert.match(pick('制作流程里先导入乐谱，手工标注节拍再导出音频。'),/肉眼/);
+  for(const text of ['仅有标题','目前展示的是一段样片，关于制作方没有进一步信息。[图片: 测试了同一款工具的速度]',
+    '下篇分享工作流。这次只展示自动生成的字幕效果。','我们做了平台测试。另一个项目定价未公布。用户提交了每周反馈。'])
+    assert.equal(pick(text),'');
+});
+
+test('skip attendance copy, retain concrete product announcements at conferences',()=>{
+  const invite={...news(1),title:'倒计时1天！人工智能 AI 创新峰会，明天现场见',description:'参会指南：签到时间为上午八点，欢迎各位 AI 开发者到场。'};
+  assert.equal(select([invite]).totalCandidateCount,0);
+  assert.equal(select([{...invite,title:'开发者大会正式发布 AI 编辑器',description:'这款 AI 编程工具新增了文档摘要和离线预览。另附参会指南。'}]).totalCandidateCount,1);
+});
 const top = rows => {
   const s = select(rows);
   return getDailyPromptPlan(s.selectedContentItems, s.dailyFunContentItems).topCandidateItems;

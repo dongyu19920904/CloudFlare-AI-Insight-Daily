@@ -11,6 +11,7 @@ import {
 } from './dailyEditorialSignals.js';
 import {
   getDailyPromptItemEventKey,
+  readerAngle,
   isFirstPartyDailyModelLaunch,
   isOfficialDailyModelLaunch,
 } from "./dailyGenerationPromptInput.js";
@@ -442,6 +443,11 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.description || "",
   ].join(" ");
   const headline = candidate?.title || "";
+  // An invitation is not coverage of the event. Never recycle a check-in guide as news.
+  if (/峰会|大会|发布会|论坛|沙龙/.test(headline) &&
+      (/倒计时|现场见|报名|参会指南/.test(headline) && /参会指南|扫码报名|报名入口|签到时间|立即报名/.test(candidate.plainText) ||
+       /即将举行|即将开幕|将亮相|将亮出|等你来/.test(headline)) &&
+      !/正式发布|发布了|已上线|实测结果/.test(headline)) return false;
   // A roundup's inaccessible source or a slogan is not an article body.
   if (/原站访问受限.{0,12}未能核对|无法核实原文|未能获取原文/.test(candidate.plainText)) return false;
   if (candidate.plainText?.length < 24 && /进入.{0,10}(?:新时代|时代)|未来可期|值得期待/.test(candidate.plainText)) return false;
@@ -921,6 +927,14 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
       candidate.score = scoreDailyPromptCandidate(candidate);
+      // Offer an edge to fresh, inspectable examples in ordinary sources, not to
+      // hype, an old repost or a change already boosted by the product/radar lane.
+      if (['news','socialMedia'].includes(candidate.sourceType) && !candidate.change &&
+          !candidate.radarScore && !candidate.isLowEvidenceAiWorkflowPitch && !candidate.isWelfare) {
+        const age = editorialTime - dailySignalTime(item);
+        if (age >= 0 && age < 86400000 && !/吓哭|震惊|炸锅|没法活|遥遥领先|求助/.test(candidate.title) &&
+            readerAngle(candidate.itemText)) candidate.score += 12;
+      }
       // A syndicated experiment shouldn't inherit two freshness bonuses from
       // both its discovery rank and its editorial score well into the next day.
       const hours = (editorialTime - Date.parse(candidate.published_date)) / 3600000;
