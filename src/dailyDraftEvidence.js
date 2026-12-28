@@ -51,6 +51,13 @@ function readerLead(item, url) {
   // One-line library release notes document a new API, not a safe upgrade path.
   const hook = evidence.match(/^(?:✨\s*)?Add ([\w.-]{2,20}) support with ([A-Za-z_]\w{1,30}\.\w{2,30}\(\)) and ([\w.-]{2,30})\.$/);
   const lib = item.match(/^News Title: ([\w.-]+) (v?\d+(?:\.\d+){1,3}) 版本说明$/m);
+  if (lib && /^Source: GitHub Releases$/m.test(item) && /^Evidence Scope: 只谈该版本/m.test(item) &&
+      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/tag\//.test(url) && url.endsWith('/'+lib[2]) &&
+      /^Long chats keep their first message when summarized, and forks preserve the rewritten history\./i.test(evidence)) {
+    return [lib[1] + ' 聊到一半做了摘要，第一句话还在吗？',
+      '**把第一句当作书签。** [' + lib[1] + ' ' + lib[2] + ' 的更新记录](' + url +
+      ')说，长对话生成摘要时会**保留首条消息** 💬。不妨用一段测试对话，第一句只写一串好认的数字。等生成摘要后再找一次。要看的是**原消息还在不在**，不是模型能不能猜出来。'];
+  }
   if (lib && hook && /^Source: GitHub Releases$/m.test(item) && /^Evidence Scope: 只谈该版本/m.test(item) &&
       /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/tag\//.test(url) && url.endsWith('/'+lib[2])) {
     return [lib[1] + ' 接入 ' + hook[1] + '，从哪个方法开始？',
@@ -76,6 +83,16 @@ function readerLead(item, url) {
           device + ' 的' + charged.slice(0,2).join('和') + '开始计量，' + free.slice(0,2).join('和') + '仍免费。'];
       }
     }
+  }
+  const edit = evidence.match(/^([A-Z][\w.-]{1,24}) has quietly edited ([\w.-]+)'s ([\w -]{1,40}) movie /);
+  if (edit && /^Source: TechRadar$/m.test(item) && url.startsWith('https://www.techradar.com/') &&
+      /^Evidence Scope: 媒体报道/m.test(item) && /An AI error has been scrubbed from a montage sequence/.test(evidence) &&
+      /black-and-white flashback montage/.test(evidence) &&
+      /two men in hats facing one way on the wagon, and the horse supposedly pulling it facing the other/.test(evidence)) {
+    return ['找找这辆马车的穿帮点：看乘客，再看马',
+      '**先别数手指，看方向。** TechRadar 报道，' + edit[2] + ' 的新片里有一段黑白闪回。' +
+      '车上的两个人朝一边，**拉车的马却朝另一边** 🐴。报道说，' + edit[1] + ' 已经[修改了这段画面](' +
+      url + ')。下次检查 AI 视频，除了看单个物体，还可以多看一眼：**它们的动作对得上吗？**'];
   }
   const verdict = evidence.match(/^In a ([\w.-]{2,24}) study, ([\w.-]+(?: [\w.-]+){0,2}) lost to human finalists in The New Yorker's cartoon caption contest (\d{1,2}) percent of the time\./);
   if (verdict && /^Evidence Scope: 媒体报道/m.test(item) &&
@@ -311,6 +328,13 @@ function compactProse(section) {
   }).join('');
 }
 
+function reportedConcern(block, source) {
+  if (!/^Date scope: .*观点不是法律结论/m.test(source) ||
+      !/担心模型开发和调试工作受到类似限制/.test(summary(source)) || !/查看商品选项遭拒/.test(summary(source))) return block;
+  return block.replace(/^### [^\n]{0,35}拒绝帮[^\n]{0,10}竞品[^\n]*$/m, '### 浏览器助手拒绝查商品，开发者担心下一个是写代码')
+    .replace(/，拒绝范围和触发条件均无官方说明/g,'');
+}
+
 // Ground examples in the linked, dated project record, not in the model's
 // assumptions about how many sites, whether keys are required or output quality.
 function projectExample(item, url) {
@@ -388,7 +412,16 @@ export function scopeDailyClaims(markdown, items) {
         const links = extractDailyMarkdownLinks(block);
         const source = links.length === 1 && sources.get(links[0].url);
         if (!title || !source) return block;
+        block = reportedConcern(block, source);
         const feed = source.match(/^(?:Content|News Title): (.+)$/m)?.[1];
+        const by = source.match(/^socialMedia Post by ([\p{L}\d_@ ]{2,24})$/mu)?.[1];
+        if (by && feed && /读者留言/.test(feed) && /去掉了头像和昵称/.test(feed) &&
+            /长辈去和自己的儿子说上话/.test(feed) && /我妈也能看懂/.test(feed)) {
+          const body = block.split(/\r?\n(?=!\[|<video|<img|---)/,1)[0].trimEnd();
+          block = '### 想写给妈妈看的 AI 文章，帮了另一个家庭\n\n**有些人学 AI，是为了多聊几句。** ' +
+            by + ' 说，自己想把技术原理写到**妈妈也能看懂**。后来看到[一条读者留言](' + links[0].url +
+            ')：另一位长辈也在学，想和儿子有话聊。分享截图前，作者特地隐去了头像和昵称。怕儿子也在看，一眼就把家里人认出来了 ❤️。' + block.slice(body.length);
+        }
         if (/^Url: https:\/\/(?:www\.)?v2ex\.com\/t\//m.test(source) && /只有新开对话/.test(summary(source))) {
           block = block.replace(/^(\*\*)(?!用户|一位|据|发帖人)([^*\n。]{2,45}会话无法恢复。)\*\*/m, '$1发帖人说，$2**');
         }
@@ -407,15 +440,25 @@ export function scopeDailyClaims(markdown, items) {
       const source = sources.get(links[0].url);
       if (!source) return block;
       if (product) {
-        if (/^Date scope: .*观点不是法律结论/m.test(source) && /担心模型开发和调试工作受到类似限制/.test(summary(source)) && /查看商品选项遭拒/.test(summary(source))) {
-          return block.replace(/^### [^\n]{0,35}拒绝帮[^\n]{0,10}开发竞品[^\n]*$/m, '### 浏览器助手拒绝查商品，开发者担心下一个是写代码');
-        }
+        block = reportedConcern(block, source);
         if (!/^Evidence Scope: 产品团队原文/m.test(source)) return block;
         const evidence = summary(source);
         if (!evidence || /invite|invitation|interface|button|menu|click|export|邀请|界面|按钮|菜单|导出/i.test(evidence)) return block;
         return block.replace(/，不限邀请名额([。！])/g, '$1')
           .replace(/，无需额外导出步骤。/g, '。')
           .replace(/(?:部署|操作)入口在[^。[\]\n]{1,14}界面内。/g, '');
+      }
+      if (!fun && /^socialMedia Post by /m.test(source)) {
+        const original = source.match(/^Content: (.+)$/m)?.[1];
+        if (original) {
+          // A paraphrase is not a direct quotation, even in a quoted reply.
+          block = block.replace(/：\*\*["“]([^"\n”]{14,85})["”]\*\*/g,
+            (m,phrase) => original.includes(phrase) ? m : '，大意是：**' + phrase + '**');
+          const headline = block.match(/^### \d+\. ([^\n<>"*\[\]]{6,44})$/m)?.[1];
+          if (headline) block = block.replace(/^!\[([^\]\n]{45,65})\]\((https:\/\/\S+) "\1"\)$/gm,
+            (m,excerpt,url) => original.startsWith(excerpt) && original.length > excerpt.length ?
+              '![' + headline + '](' + url + ' "' + headline + '")' : m);
+        }
       }
       const date = source.match(/^Published: (\d{4}-\d\d-\d\d)/m)?.[1];
       if (date && !fun) dates.add(date);

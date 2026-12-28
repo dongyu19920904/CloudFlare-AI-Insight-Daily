@@ -7,6 +7,39 @@ import { selectStandaloneDailyFunCandidates, quotedDailyFun } from '../src/daily
 import { loadDailyFaqSceneContext, ensureDailyFaqProductLinks } from '../src/dailyShopFaq.js';
 import { getDailyFaqTheme } from '../src/dailyStandaloneFaq.js';
 
+test('a declared concern about a second activity must not become a second refusal in either section',()=>{
+  const url='https://example.org/opinion';
+  const s='Url: '+url+'\nContent Summary: 查看商品选项遭拒，也担心模型开发和调试工作受到类似限制。\nDate scope: 观点不是法律结论。';
+  for (const heading of ['产品与功能更新','行业变化与个人影响']) {
+    const doc='## '+heading+'\n\n### 编程助手拒绝帮查竞品，作者质疑\n\n[个人记录]('+url+')。';
+    assert.match(scopeDailyClaims(doc,[s]),/拒绝查商品/);
+    assert.equal(scopeDailyClaims(doc,[s.replace('担心','未提及')]),doc);
+  }
+});
+
+test('user reports in TOP keep original quotes; paraphrases and truncated captions are not quotes',()=>{
+  const url='https://x.com/teacher/status/17';
+  const text='有人问到为什么把检查放到交付前'.repeat(3);
+  const claim='把最后才做的步骤分到前面的每一步去做。';
+  const doc='## 今日焦点\n\n### 1. 从第一步就检查\n\n[作者]('+url+')说：**"'+claim+'"**\n\n!['+text+'](https://example.org/source.png "'+text+'")';
+  const item='socialMedia Post by 作者\nUrl: '+url+'\nContent: '+text+'，我要举例。';
+  const revised=scopeDailyClaims(doc,[item]);
+  assert.match(revised,/大意是/);
+  assert.match(revised,/!\[从第一步就检查\]/);
+  assert.ok(scopeDailyClaims(doc,[item+claim]).includes('**"'+claim+'"**'));
+  assert.equal(scopeDailyClaims(revised,[item]),revised);
+});
+
+test('a release about conversation summaries must be an actual release with a matching version',()=>{
+  const u='https://github.com/demo/example/releases/tag/v1.2';
+  const s='News Title: Example v1.2 版本说明\nSource: GitHub Releases\nUrl: '+u+'\nContent Summary: Long chats keep their first message when summarized, and forks preserve the rewritten history.\nEvidence Scope: 只谈该版本。';
+  const doc='## 今日焦点\n\n### 1. 变化\n\n[更新记录]('+u+')。';
+  const edit=item=>reviewDailyDraft(doc,{topCandidateItems:[item],dedupeReplacementItems:[],allocation:{reserved:{news:[],project:[]}}});
+  assert.match(edit(s),/首条消息/);
+  assert.equal(edit(s.replace('Example v1.2','Example v1.3')),doc);
+  assert.equal(edit(s.replace('keep','might keep')),doc);
+});
+
 test('use the same trending record for project claims, example, citation and star counts',()=>{
   const url='https://github.com/org/cli';
   const item='Project Name: cli\nSource: GitHub Trending Daily\nUrl: '+url+'\nOwner: org\nStars Today: 12\nTotal Stars: 345\nDescription: 读取并搜索 X、Reddit、YouTube——一个 CLI，零 API 费用。';
