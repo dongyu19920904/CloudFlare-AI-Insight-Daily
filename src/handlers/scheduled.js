@@ -1470,7 +1470,7 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
             try {
                 pack = await getFromKV(env.DATA_KV, dateStr + '-daily-authors');
                 debugInfo.dailyAuthorSources = { cached: Boolean(pack) };
-                if (!pack && options.skipSourceCacheWrite) pack = await fetchDailyAuthors();
+                if (!pack && options.skipSourceCacheWrite) pack = await fetchDailyAuthors(Date.now(), {includeBriefing:true});
             } catch { debugInfo.dailyAuthorSources = { skipped: true }; }
             try {
                 const merged = mergeProductNews(allUnifiedData.news || [], pack, radar?.productPosts || [], replayItems);

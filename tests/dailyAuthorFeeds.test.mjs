@@ -149,8 +149,10 @@ test('both prefetch paths share only the optional key; KV failures are non-fatal
   const kv = {get: key => store.get(key), put: (key, value) => store.set(key,value)};
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:false,errors:[]});
   assert.deepEqual(await prefetchDailyAuthors(kv,day),{count:1,cached:true,errors:[]});
-  // Three bounded release lookups are part of the same cached prefetch.
-  assert.equal(calls.mock.callCount(),8);
+  // Two briefing feeds only in this cached prefetch; the second run uses KV.
+  assert.equal(calls.mock.callCount(),10);
+  assert.equal(calls.mock.calls.filter(c => c.arguments[0] === 'https://status.claude.com/api/v2/incidents.json').length,1);
+  assert.equal(calls.mock.calls.filter(c => c.arguments[0] === 'https://www.ithome.com/rss/').length,1);
   assert.deepEqual(JSON.parse(store.get(day+'-daily-authors')).items,[tibo]);
   assert.deepEqual(await prefetchDailyAuthors({get:()=>null,put:()=>{throw Error('full');}},day),{skipped:true});
   assert.equal(store.get(day+'-socialMedia'),'[]');

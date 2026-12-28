@@ -100,7 +100,7 @@ export function isFirstPartyDailyModelLaunch(item) {
 }
 
 function isPriorityDailyModelLaunch(item) {
-  return /^Evidence Scope: (?:产品团队原文|只写原帖明说)/m.test(item) || isOfficialDailyModelLaunch(item) || isFirstPartyDailyModelLaunch(item)
+  return /^Evidence Scope: (?:产品团队原文|只写原帖明说|服务状态原文|当事人回应|媒体榜单)/m.test(item) || isOfficialDailyModelLaunch(item) || isFirstPartyDailyModelLaunch(item)
     || isMajorDailyProductUpdate(promptItemEditorialData(item));
 }
 
@@ -439,6 +439,7 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     "论坛个人遭遇只能写成个例，标题和加粗句也要标明是用户反馈。用户转述‘官方允许’不等于官方规格，时长不是帧数。拒答或风控不是购机、购号理由，不放进相关问题。",
     "每条焦点正文必须把该候选的 Url 字段原样写进 [关键事实](原始地址)。先写这句链接，再补说明；末尾几条和社媒候选也一样。逐条核对，不复用其他条目的地址。摘要内提及的仓库、引用帖、图片不能代替该字段；换素材时正文和链接一起换。",
     ...(topCandidateItems.some(item => item.includes("Evidence Scope:")) ? [
+      "开场挑最会改变读者今天做法的事实。用具体反差带出原因，再给能照做的一步：服务恢复了还有什么要检查？榜首换个任务还领先吗？只有材料能回答才写，不照抄问句，不发明体验。",
       "来自不同语种的候选按同一标准写。不要因英文材料而改用其他栏目里的中文转述。先说谁能做什么，再给一个原文支持的具体操作。保留语言、地区、计费和分批推送限制；rolling out 不能写成全量，原文的 today 不是日报当天。链接圈动作，不复述标题。不要写‘仅有摘要’等编审说明。",
       "一个产品更新只占一次。演示和评论不能再单独复述同一功能。不要照译外媒标题，也不要把媒体报道说成官方宣布。",
     ] : []),

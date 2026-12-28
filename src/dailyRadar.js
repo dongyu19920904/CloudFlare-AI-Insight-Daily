@@ -2,7 +2,7 @@ import { extractFeedItems, extractTag } from './dataSources/rss-news.js';
 import { extractDailyMarkdownLinks, extractNumberedDailyItems } from './dailyMarkdownItems.js';
 import { extractDailyArticleEvidence } from './dailyNewsGrounding.js';
 import { stripHtml } from './helpers.js';
-import { isSimilarReplayTitle, normalizeReplayUrl } from './dailyPromptSelection.js';
+import { isSimilarReplayTitle, isSameDailyPromptEventTitle, normalizeReplayUrl } from './dailyPromptSelection.js';
 import { verifiedPost } from './dailyAuthorFeeds.js';
 import { PRODUCT_POSTS } from './dailyProductSignals.js';
 
@@ -67,7 +67,7 @@ function replayKey(item) {
 
 // The Chinese and default pages share an article ID. Cross-check the publisher's
 // own list, canonical, headline and dated article, not a radar translation.
-async function readAibase(keys, known, get, now) {
+async function readAibase(keys, known, get, now, previous) {
   if (![...keys].some(key => /^www\.aibase\.com\/news\/\d+$/.test(key))) return null;
   const seen = new Set(known.map(item => storyKey(item.url)));
   const index = await get(AIBASE, 600000);
@@ -79,7 +79,10 @@ async function readAibase(keys, known, get, now) {
   const canonical = html.match(/<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/i)?.[1];
   if (canonical !== url && canonical !== url.slice(8)) return null;
   const title = stripHtml(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '').trim();
-  if (!title || known.some(other => isSimilarReplayTitle(title, other.title))) return null;
+  // Apply the replay heuristic to old editions, not unrelated same-day stories
+  // that share a generic expression like “编程助手”.
+  if (!title || previous.some(other => isSimilarReplayTitle(title, other.title)) ||
+      known.some(other => isSameDailyPromptEventTitle(title, other.title))) return null;
   for (const [,frame] of html.matchAll(/<script>self\.__next_f\.push\((\[1,"[^\n]*?"\])\)<\/script>/g)) {
     if (!frame.includes('\\"article\\":{')) continue;
     const record = JSON.parse(frame)[1].split('"article":')[1]?.split('}}]')[0];
@@ -89,12 +92,14 @@ async function readAibase(keys, known, get, now) {
     if (String(article.Id) !== match[1] || article.title !== title || !/(?:Z|[+-]\d\d:\d\d)$/.test(article.addtime) ||
         !(date <= now && now - date < 48 * HOUR)) continue;
     const description = stripHtml(article.summary || '').replace(/\s+/g,' ').trim().slice(0,850);
-    if (description.length < 90 || !/智能体|模型|人工智能|ChatGPT|Codex|Claude|Gemini|DeepSeek|Grok|OpenAI/i.test(title)) continue;
+    if (description.length < 90 || !/智能体|模型|人工智能|AI\s*编程助手|ChatGPT|Codex|Claude|Gemini|DeepSeek|Grok|OpenAI/i.test(title)) continue;
     if (/爆料|传闻|疑似|网传|据传|或将|泄露/.test(title)) continue;
+    const walkthrough = /离线教学|预设镜头|上手教程|操作演示/.test(description) &&
+      /对比|暂停|导出|批注/.test(description) && /尚不支持|仍需|测试阶段/.test(description);
     const practical = /上线|发布|新增|降价|开放|调整|下线|支持|恢复/.test(title);
-    if (!practical && !/实测|对比|实验|评测|测试|基准/.test(description)) continue;
+    if (!practical && !walkthrough && !/实测|对比|实验|评测|测试|基准/.test(description)) continue;
     return { type:'news', url, source:'AIbase', title, description, published_date:new Date(date).toISOString(),
-      details:{ sourceKind:'radar-media', radarScore:practical ? 32 : 16 } };
+      details:{ sourceKind:'radar-media', radarScore:walkthrough && now - date < 12 * HOUR ? 64 : practical ? 32 : 16 } };
   }
   return null;
 }
@@ -191,7 +196,7 @@ export async function loadDailyRadar(existing, previous = [], {
   const keys = new Set([...(brief || []), ...(day || [])]);
   const items = [];
   const known = [...existing, ...previous];
-  const chinese = !signal.aborted && readAibase(keys, known, get, now).catch(() => { stats.failedFeeds++; return null; });
+  const chinese = !signal.aborted && readAibase(keys, known, get, now, previous).catch(() => { stats.failedFeeds++; return null; });
   // An index may identify a post; the publisher must supply its body and identity.
   // Only two lookups, inside the existing radar deadline. Never fetch an index URL.
   const posts = new Map();
@@ -206,9 +211,13 @@ export async function loadDailyRadar(existing, previous = [], {
     if (time > now || now - time >= 48 * HOUR) continue;
     const post = { handle, id: match[2], time, featured: brief?.has(key), fromIndex: keys.has(key) };
     const first = posts.get(handle);
-    if (!first || (!first.featured && time > first.time)) posts.set(handle, post);
+    if (!first || (post.featured && !first.featured) ||
+        (post.featured === first.featured && time > first.time)) posts.set(handle, post);
   }
-  const verified = Promise.all([...posts.values()].slice(0, 2).map(async post => {
+  // Spend the same two lookups on the fresh editorial shortlist before incidental quotes.
+  const shortlist = [...posts.values()].sort((a, b) =>
+    Number(b.featured) - Number(a.featured) || Number(b.time > now - 24 * HOUR) - Number(a.time > now - 24 * HOUR));
+  const verified = Promise.all(shortlist.slice(0, 2).map(async post => {
     try {
       const link = 'https://twitter.com/' + post.handle + '/status/' + post.id;
       const raw = await get('https://publish.x.com/oembed?url=' + encodeURIComponent(link) + '&omit_script=true', 24000);
@@ -269,7 +278,7 @@ export async function loadDailyRadar(existing, previous = [], {
   }));
   const productPosts = (await verified).filter(Boolean);
   const article = await chinese;
-  if (article && !items.some(item => isSimilarReplayTitle(item.title, article.title))) {
+  if (article && !items.some(item => isSameDailyPromptEventTitle(item.title, article.title))) {
     items.push(article);
     stats.matched++;
   }

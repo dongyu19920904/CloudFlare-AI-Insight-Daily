@@ -1,6 +1,6 @@
 import { getDailyPromptItemEventKey } from '../src/dailyGenerationPromptInput.js';
-import { extractDailyMarkdownLinks } from '../src/dailyMarkdownItems.js';
-import { normalizeReplayUrl } from '../src/dailyPromptSelection.js';
+import { extractDailyMarkdownLinks, extractNumberedDailyItems } from '../src/dailyMarkdownItems.js';
+import { normalizeReplayUrl, isSameDailyPromptEventTitle } from '../src/dailyPromptSelection.js';
 
 // Compare the model's actual news sections, not just the pre-generation allocation.
 // Multiple citations inside one story and FAQ references aren't additional stories.
@@ -28,4 +28,51 @@ export function reviewPreviewEvents(markdown, prompts) {
   }
   return { stories: stories.length, matched, recognizedEvents: hits.size,
     duplicates: [...hits].filter(([, titles]) => titles.length > 1).map(([key, titles]) => ({key, titles})) };
+}
+
+// Evidence for a redesign review only. Never gate the scheduled daily.
+export function reviewDailyRevision({baseline, markdown, prompt, cutoff, edited = false}) {
+  const prior = String(baseline || '').split(/^##[ \t]+[^\n]*(?:相关问题|FAQ)/mi)[0];
+  const oldLinks = new Set(extractDailyMarkdownLinks(prior).map(l => normalizeReplayUrl(l.url)));
+  const oldTop = extractNumberedDailyItems(prior);
+  const oldStories = prior.split(/^###[ \t]+/m).slice(1).map(block => {
+    const title = block.split('\n')[0].replace(/^\d+\.\s*/, '');
+    return {title, key:getDailyPromptItemEventKey('Title: '+title+'\n'+block.split(/^##\s/m)[0])};
+  });
+  const candidates = new Map();
+  for (const block of String(prompt || '').split(/^------\s*$/m)) {
+    const match = block.match(/^TOP 候选 (\d+):[ \t]*\r?\n([\s\S]*)/m);
+    if (!match) continue;
+    const url = match[2].match(/^Url: (\S+)/m)?.[1];
+    const published = match[2].match(/^Earlier post\/discussion: (\S+)/m)?.[1] ||
+      match[2].match(/^Published: (\S+)/m)?.[1];
+    if (url) candidates.set(normalizeReplayUrl(url), {
+      slot:Number(match[1]), key:getDailyPromptItemEventKey(match[2]),
+      time:/T\d\d:\d\d.*(?:Z|[+-]\d\d:\d\d)$/.test(published) ? Date.parse(published) : NaN
+    });
+  }
+  const items = extractNumberedDailyItems(markdown).map(row => {
+    const link = row.bodyLinks.map(l => normalizeReplayUrl(l.url)).find(key=>candidates.has(key));
+    const source = candidates.get(link);
+    const possibleRepeat = oldStories.some(o => (source?.key && o.key === source.key) || isSameDailyPromptEventTitle(row.title,o.title));
+    const hours = (cutoff - source?.time) / 3600000;
+    return {number:row.number, title:row.title, link, slot:source?.slot, reused:oldLinks.has(link),
+      possibleRepeat, hours:Number.isFinite(hours) && hours>=0 ? hours : null};
+  });
+  const matched = new Set(items.map(i => i.link).filter(Boolean));
+  const missedLeads = [...candidates].filter(([url,row])=>row.slot<=3 && !matched.has(url)).map(([url])=>url);
+  const unresolved = [];
+  if (edited) unresolved.push('edited-not-automatic');
+  if (oldTop.length!==10) unresolved.push('missing-comparable-baseline');
+  if (items.length!==10 || matched.size!==10 || items.some((i,n)=>i.number!==n+1)) unresolved.push('unverified-top');
+  if (items.some(i=>i.hours===null)) unresolved.push('unknown-source-time');
+  if (missedLeads.length) unresolved.push('selected-leads-missing-from-body');
+  if (items.length>=3 && items.slice(0,3).every(i=>i.reused || i.possibleRepeat))
+    unresolved.push('lead-stories-need-new-evidence');
+  if (!items.some(i=>i.link && !i.reused && !i.possibleRepeat)) unresolved.push('no-demonstrated-event-change');
+  const fun = String(markdown || '').split(/^##[ \t]+[^\n]*AI\s*趣闻[^\n]*\n/m)[1]?.split(/^##[ \t]/m)[0];
+  if (!fun || !extractDailyMarkdownLinks(fun).length) unresolved.push('missing-fun');
+  return {status:unresolved.length?'not-proven':'editorial-review-required', unresolved, missedLeads,
+    inPrior:items.filter(i=>i.reused).length, within12h:items.filter(i=>i.hours!==null && i.hours<=12).length,
+    within24h:items.filter(i=>i.hours!==null && i.hours<=24).length, items};
 }

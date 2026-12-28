@@ -148,6 +148,8 @@ export function normalizeDailyTopEvidenceLinkLabels(markdown) {
     const factLabel = String(item.title || "").replace(/\s+/g, " ").trim();
     if (!factLabel || !item.block.includes(originalLink)) continue;
     const cleanLabel = String(sourceLink.title || "").replace(/\*\*/g, "").trim();
+    // "的 [候选版更新说明] 写明…" cannot take a whole question as its object.
+    if (/[？?]/.test(factLabel) && /^(?:预发布版|候选版|测试版|稳定版|正式版)(?:更新|发布)说明$/.test(cleanLabel)) continue;
     // Keep context outside an overlong link. A second headline after “可以”
     // is not a grammatical substitute for the action the author described.
     const context = /^(直接)?(从[^。，【】\n]{4,32}?(?:Agent|客户端|控制台|浏览器))\s*((?:部署|发布|创建|生成|导出).{2,10})$/u.exec(cleanLabel);

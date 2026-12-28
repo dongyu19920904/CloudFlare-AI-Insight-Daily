@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeProductNews, productNews, releaseEntries } from '../src/dailyProductSignals.js';
-import { fetchDailyAuthors } from '../src/dailyAuthorFeeds.js';
+import { fetchDailyAuthors, actionableIncidents, taskComparisons } from '../src/dailyAuthorFeeds.js';
 import { buildDailyPromptSelection, getDailyPublisherKey, normalizeReplayUrl } from '../src/dailyPromptSelection.js';
 import { getDailyPromptPlan, buildDailyGenerationPromptInput } from '../src/dailyGenerationPromptInput.js';
 import { loadDailyRadar, radarCoverage } from '../src/dailyRadar.js';
 import { validateDailyPublication } from '../src/publishValidation.js';
 import { capNewsItemsWithPublisherDiversity } from '../src/newsSourceDiversity.js';
+import { reviewDailyRevision } from '../scripts/dailyPreviewEvents.mjs';
 
 const now = Date.parse('2026-12-28T09:00:00+08:00');
 const ago = h => new Date(now - h * 3600000).toISOString();
@@ -198,4 +199,108 @@ test('an original with an explicit action beats plans and changes nothing when a
   assert.ok(top([news(1),...rows])[0].includes(log.url));
   assert.equal(productNews([log],[{url:log.url}],now).length,0);
   assert.deepEqual(productNews([{...log,description:'We might release a new panel soon.'}],[],now),[]);
+});
+
+test('a signed, limited response is not lost because a separate future decision is conditional', async () => {
+  const text = 'We ran a test on some Claude Desktop accounts to detect account farms. We’ve turned off the test. More details if we ever use it again.';
+  const record = post(text, 4, 'addyosmani');
+  const existing = [deploy, reset].map(x => ({description:'Link: '+x.url}));
+  const ids = [];
+  const radar = await loadDailyRadar(existing, [], {now, fetchImpl:async link => {
+    if (!link.includes('oembed')) return Response.json({generated_at:ago(1),window_hours:24,total_items:1,
+      items:[{url:record.url,primary_url:record.url,title:'完全未经核实的定性'}]});
+    const url = new URL(link).searchParams.get('url').replace('twitter.com','x.com');
+    ids.push(url);
+    return Response.json({url,author_url:url.split('/status/')[0],html:'<p>'+text+'</p>'});
+  }});
+  assert.equal(ids.length,2);
+  assert.ok(ids.includes(record.url));
+  const result = productNews(radar.productPosts,[],now);
+  assert.equal(result.length,1);
+  assert.match(top(result)[0],/当事人回应/);
+  assert.doesNotMatch(top(result)[0],/未经核实的定性|产品团队原文/);
+  assert.equal(productNews(result,[],now).length,0);
+  for (const altered of [text.replace('some','all'),text.replace('We’ve','If we'),text+' We resumed.', 'Claude Desktop is now available for everybody today.']) {
+    assert.deepEqual(productNews([{...record,description:altered}],[],now),[]);
+  }
+  assert.deepEqual(productNews([record],[{url:'https://example.org/story',title:'Claude Desktop 反滥用测试'}],now),[]);
+  assert.deepEqual(productNews([record],[],now+20*3600000),[]);
+});
+
+test('reader actions: a real update, not metadata churn, and no resurrection of a resolved outage', () => {
+  const id='abc123abc123';
+  const update={incident_id:id,status:'resolved',created_at:ago(3),display_at:ago(3),body:'Check files in affected Claude Code sessions; do not delete the original.'};
+  const parse=(edits={}, url='https://status.claude.com')=>actionableIncidents({page:{url},incidents:[
+    {id,name:'Claude Code sessions',status:'resolved',incident_updates:[{...update,...edits}]}]},now);
+  const item=parse()[0];
+  const response=post('On some Claude Desktop accounts we ran a test. We turned off the test.',1,'addyosmani');
+  assert.equal(top(productNews([response,item],[],now)).length,2);
+  assert.match(top(productNews([item],[],now))[0],/服务状态原文/);
+  assert.deepEqual(productNews([item],[{url:item.url}],now),[]);
+  for (const changes of [{status:'investigating'},{incident_id:'other'},{created_at:ago(24),updated_at:ago(1)},
+    {created_at:ago(-1)},{display_at:ago(-1)},{body:'All systems operational.'}]) assert.deepEqual(parse(changes),[]);
+  assert.deepEqual(parse({},'https://status.claude.com.example.org'),[]);
+});
+
+test('a publisher comparison needs dated task evidence and must never be a product launch', () => {
+  const rss='<rss><item><title>大模型周榜：GPT-6 与不同模型的表现</title><link>https://www.ithome.com/1/001/002.htm</link><description>Arena 前端任务第一名得 1600 分。各组比较的指标不同，不能横比。</description><pubDate>'+ago(2)+'</pubDate></item></rss>';
+  const items=taskComparisons(rss,now);
+  assert.equal(items.length,1);
+  assert.match(top(productNews(items,[],now))[0],/媒体榜单/);
+  for (const x of [rss.replace('Arena',''),rss.replace('前端',''),rss.replace(ago(2),ago(27)),rss.replace('.com/','.com.evil/')])
+    assert.deepEqual(taskComparisons(x,now),[]);
+});
+
+test('a damaged optional briefing does not hide other news or create a fetch in the cold main path',async t=>{
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    if(url.includes('status.claude.com'))return new Response('{');
+    if(url.includes('ithome.com'))return new Response('',{status:503});
+    return new Response('');
+  });
+  await fetchDailyAuthors(now);
+  assert.ok(calls.every(url=>!/status.claude.com|ithome.com/.test(url)));
+  const pack=await fetchDailyAuthors(now,{includeBriefing:true});
+  assert.deepEqual(pack.errors.sort(),['claude-status','it-comparison']);
+  assert.deepEqual(mergeProductNews([news(1)],pack,[],[],now).news,[news(1)]);
+});
+
+test('a published practical tutorial survives generic 编程助手 overlap but not a real repeat', async () => {
+  const title='一张插画交给 AI 编程助手，Kanadeus 让角色动起来还能逐帧批注';
+  const url='https://www.aibase.com/zh/news/43139';
+  const article={Id:43139,title,addtime:ago(2),summary:'离线教学可以对比两次画面，导出尚不支持其他引擎。'.repeat(6)};
+  const html='<link rel="canonical" href="'+url+'"><h1>'+title+'</h1><script>self.__next_f.push('+
+    JSON.stringify([1,JSON.stringify([{article}])])+')</script>';
+  const from = headline=>loadDailyRadar([{title:headline,url:'https://other.example/x'}],[],{now,fetchImpl:async link=>{
+    if(link===url) return new Response(html);
+    if(link==='https://www.aibase.com/zh/news')return new Response('<a href="/zh/news/43139">');
+    return Response.json({generated_at:ago(1),window_hours:24,total_items:1,items:[{url,primary_url:url}]});
+  }});
+  assert.equal((await from('当编程助手可以拒绝帮你开发竞品 (Pulling Up the Ladder, Locking Down the Future)')).items[0].url,url);
+  assert.deepEqual((await from(title)).items,[]);
+});
+
+test('unchanged, edited or missing evidence cannot prove a better automatic edition',()=>{
+  const ids=Array.from({length:10},(_,i)=>i+1);
+  const draft=seq=>seq.map((id,n)=>'### '+(n+1)+'. Story '+id+'\n[事实](https://source.example/'+id+')\n').join('\n')+
+    '\n## AI趣闻\n[原帖](https://fun.example/1)';
+  const prompt=seq=>seq.map((id,n)=>'TOP 候选 '+(n+1)+':\nPublished: '+ago(3)+'\nUrl: https://source.example/'+id).join('\n------\n');
+  const same=[2,1,...ids.slice(2)], revised=[11,12,13,...ids.slice(3)];
+  const check=(body,order,edited=false)=>reviewDailyRevision({baseline:draft(ids),markdown:body,prompt:prompt(order),cutoff:now,edited});
+  const cosmetic=check(draft(same).replaceAll('Story','改写标题'),same);
+  assert.equal(cosmetic.inPrior,10);
+  assert.ok(cosmetic.unresolved.includes('no-demonstrated-event-change'));
+  assert.equal(check(draft(ids),revised).missedLeads.length,3);
+  assert.equal(check(draft(revised),revised,true).status,'not-proven');
+  assert.equal(check(draft(revised),revised).status,'editorial-review-required');
+  assert.ok(check(draft(revised).split('## AI趣闻')[0],revised).unresolved.includes('missing-fun'));
+});
+
+test('a visual mishap can supply the fun desk, ordinary release copy cannot',()=>{
+  const item={...news(1),type:'socialMedia',title:'我用 AI 试着建模',authors:'设计师',
+    description:'许多朋友有共鸣。用 AI 制作地图，建模粗糙、只有俯视、一切都像薄薄的面片一样贴在地上。'};
+  const fun = row=>buildDailyPromptSelection({socialMedia:[row]}, {}, {now}).standaloneFunStories;
+  assert.equal(fun(item).length,1);
+  assert.equal(fun({...item,description:'我自己做的建模产品已发布，支持三维建模和地面投影。'}).length,0);
 });

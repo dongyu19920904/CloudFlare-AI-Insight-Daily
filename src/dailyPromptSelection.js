@@ -270,6 +270,11 @@ function scoreDailyPromptPresentation(candidate) {
   return score;
 }
 
+function hasVisualMishap(text) {
+  return /我|自己|朋友|同事|开发者/.test(text) && /生成|建模|画了|渲染|做出来/.test(text) &&
+    /(?:居然|结果却|粗糙|翻车|只能|只有).{0,45}(?:像.{1,10}一样|变成了|看起来像)/.test(text);
+}
+
 function scoreDailyFunCandidate(candidate) {
   const sourceType = candidate?.sourceType || "";
   const text = [
@@ -301,6 +306,8 @@ function scoreDailyFunCandidate(candidate) {
   }
   if (candidate?.isWelfare) score -= 20;
   if (candidate?.isLowEvidenceAiWorkflowPitch) score -= 45;
+  // A hands-on mishap beats a generic product comparison for the separate fun slot.
+  if (sourceType === 'socialMedia' && hasVisualMishap(text)) score += 60;
   if (/旧电脑|老电脑|古董|上世纪|奔腾|Pentium|怀旧|复古/i.test(text)
     && /现代|modern|AI|模型|人工智能/i.test(text)) score += 90;
 
@@ -351,6 +358,7 @@ function collectStandaloneFunStories(buckets) {
       if (item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
+      if (item.sourceType === 'socialMedia' && hasVisualMishap(story)) return true;
       return story.length >= 35 &&
         /我|自己|同事|朋友|网友|用户|程序员|开发者|\b(?:I|my|we)\b/i.test(story) &&
         /笑死|没想到|没料到|结果却|结果它|居然|竟然|反倒|反而|哭笑不得|翻车|尴尬|乌龙|阴差阳错|本来.{1,40}结果|原以为|turns out|instead of|ended up/i.test(story);
@@ -546,6 +554,10 @@ function getDailyPromptEntityKey(candidate) {
 }
 
 function getDailyPromptEntityCountKey(candidate) {
+  // An actionable service incident is not a feature announcement. Keep one alert,
+  // and one cross-vendor benchmark, rather than attributing a table to its winner.
+  if (candidate.change === 'incident') return 'service:incident';
+  if (candidate.change === 'comparison') return 'media:comparison';
   const entityKey = getDailyPromptEntityKey(candidate);
   if (!entityKey) return "";
 
@@ -637,7 +649,7 @@ function buildDailyPromptCandidate(item) {
       (item.title || '').trim().length < 10 &&
       stripHtml(factualContentHtml.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, '')).trim().length < 10) return null;
   const plainTextContent = truncatePromptText(articleEvidence?.excerpt || stripHtml(factualContentHtml) || item.description,
-    articleEvidence?.excerpt ? 1600 : item.details?.radarScore ? 900 : 500);
+    articleEvidence?.excerpt ? 1600 : item.details?.radarScore || change ? 900 : 500);
   let itemText = "";
 
   switch (sourceType) {
@@ -649,6 +661,9 @@ function buildDailyPromptCandidate(item) {
       if (change) {
         itemText += '\nEvidence Scope: ' + (productRelease
           ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '这是具体的产品变更，不是日榜仓库。保留版本号，说明使用者怎样验证。'
+          : change === 'incident' ? '服务状态原文。先说受影响的人现在要检查什么。区分故障时间与更新日期，保留时区、已恢复状态和不要做的事；可能受影响不等于已丢失。'
+          : change === 'response' ? '当事人回应。署名转述原帖，分清测试范围、明确否认和已停止的部分。不升级为公司公告，不使用聚合站的定性。'
+          : change === 'comparison' ? '媒体榜单。注明媒体、统计期和具体任务；不同赛道分数不可横比。给读者一个用自己材料复核的建议，不写成新模型发布。'
           : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
           : '产品团队原文。区分演示、灰度与全量；只给原文支持的操作，不补价格、额度和资格。');
       } else if (radarMedia) {
@@ -887,11 +902,16 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         // A first-party, actionable change can compete, but doesn't buy a fixed slot.
         const age = editorialTime - Date.parse(candidate.published_date);
         if (age < 0 || !(age < 48 * 3600000)) continue;
-        const priority = candidate.change === 'reset' ? 85 : candidate.productRelease
-          ? (item.details.preview ? 24 : 42) : 68;
+        const priority = { incident:96, reset:85, response:80, comparison:55 }[candidate.change] ??
+          (candidate.productRelease ? (item.details.preview ? 24 : 42) : 68);
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
       candidate.score = scoreDailyPromptCandidate(candidate);
+      // A syndicated experiment shouldn't inherit two freshness bonuses from
+      // both its discovery rank and its editorial score well into the next day.
+      const hours = (editorialTime - Date.parse(candidate.published_date)) / 3600000;
+      if (candidate.radarScore && item.details?.sourceKind === 'radar-media' && hours > 12)
+        candidate.score -= Math.min(candidate.radarScore, hours > 24 ? 36 : 22);
 
       if (!buckets.has(candidate.sourceType)) {
         buckets.set(candidate.sourceType, []);

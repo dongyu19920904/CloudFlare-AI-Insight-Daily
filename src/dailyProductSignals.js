@@ -6,7 +6,9 @@ export const RELEASES = new Map([
 ]);
 export const PRODUCT_POSTS = new Map([
   ['_mohansolo', 'Antigravity'], ['antigravity', 'Antigravity'],
-  ['bcherny', 'Claude Code'], ['claudeai', 'Claude Code'], ['GeminiApp', 'Gemini'],
+  ['bcherny', 'Claude Code'], ['claudeai', 'Claude'], ['GeminiApp', 'Gemini'],
+  ['addyosmani', 'Claude Desktop|Claude Code'], ['AnthropicAI', 'Claude'],
+  ['xai', 'Grok'], ['GoogleDeepMind', 'Gemini'], ['deepseek_ai', 'DeepSeek'],
   ['OpenAI', 'ChatGPT|Codex|GPT-'], ['OpenAIDevs', 'Codex|ChatGPT|GPT-'], ['thsottiaux', 'Codex|ChatGPT'],
 ]);
 const HOUR = 3600000;
@@ -45,6 +47,10 @@ export function releaseEntries(repo, rows, now) {
 
 function identify(item) {
   const { handle, url, title = '', description } = item;
+  if (handle === 'status' && title && /^https:\/\/status\.claude\.com\/incidents\/[a-z0-9]{12}$/.test(url))
+    return { kind: 'incident', title, source: 'Claude Status' };
+  if (handle === 'benchmark' && title && /^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/.test(url))
+    return { kind: 'comparison', title, source: 'IT之家' };
   if (handle === 'release') return isProductReleaseUrl(url) && title && { title, kind: 'release', source: 'GitHub Releases' };
   const log = handle === 'changelog' && /^https:\/\/developers\.openai\.com\/codex\/changelog\/#codex-[\w-]+$/.test(url);
   const newsroom = handle === 'newsroom' && /^https:\/\/openai\.com\/index\/[\w-]+\/?$/.test(url);
@@ -53,6 +59,15 @@ function identify(item) {
       !/\/status\/\d{18,20}$/.test(url) || !new RegExp('\\b(?:' + product + ')', 'i').test(description))) return;
   const text = compact(title + ' ' + description);
   const source = log ? 'OpenAI Codex Changelog' : newsroom ? 'OpenAI News' : '@' + handle;
+  // A scoped response is not a launch. Never promote the index's interpretation.
+  const ended = product && /\bwe(?:['’]ve| have)? (?:turned off|ended|stopped|disabled) (?:the |this )?(?:test|experiment)\b(?=[.!]|$)/i.exec(text);
+  const facts = ended && text.slice(0, ended.index + ended[0].length);
+  if (facts && !uncertain.test(facts) && !reversal.test(text) &&
+      !/\b(?:restarted|resumed|still active|enabled again)\b/i.test(text) &&
+      /\b(?:some|subset of|limited number of)\b.{0,55}\b(?:accounts|users)\b/i.test(facts)) {
+    return { kind: 'response', title: source + ' · ' + compact(description).split(/(?<=[.!])\s/)[0].slice(0,120), source };
+  }
+  if (handle === 'addyosmani') return; // individual commentary is not a release notice
   if (reversal.test(text)) return { kind: 'withdrawn', text };
   if (uncertain.test(text)) return;
   const note = usageNote({ ...item, title });
@@ -65,6 +80,8 @@ function identify(item) {
 }
 
 export function productEventKey(text) {
+  if (/\bClaude Desktop\b/i.test(text) && /account farms|resell access|账号农场|账户农场|账号转售|反滥用测试/i.test(text))
+    return 'claude-desktop:abuse-test';
   if (/\bAntigravity\b/i.test(text)) {
     if (/deploy|部署/i.test(text) && /远程|云端|remote agents?|Google Cloud/i.test(text)) return 'antigravity:deploy';
     if (/localiz|界面语言|语言切换|languages|种语言/i.test(text)) return 'antigravity:language';
@@ -82,6 +99,8 @@ export function productNews(items, previous = [], now = Date.now()) {
   for (const item of fresh) {
     const signal = identify(item);
     if (!signal) continue;
+    if (['incident', 'comparison', 'response'].includes(signal.kind) &&
+        Date.parse(item.published_date) <= now - 24 * HOUR) continue;
     const event = productEventKey((signal.title || '') + ' ' + item.description);
     if (signal.kind === 'withdrawn') {
       withdrawn.push(signal.text);

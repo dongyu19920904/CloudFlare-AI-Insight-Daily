@@ -1,6 +1,7 @@
 import { stripHtml } from './helpers.js';
 import { getFromKV, storeInKV } from './kv.js';
 import { PRODUCT_POSTS, RELEASES, releaseEntries } from './dailyProductSignals.js';
+import { extractFeedItems } from './dataSources/rss-news.js';
 
 // Indexes supply post IDs, never copy or authority. Only X supplies the text.
 const PEOPLE = ['emollick', 'simonw', 'fchollet'];
@@ -90,7 +91,42 @@ export function changelogEntries(xml, now) {
   return items.slice(0, 4);
 }
 
-export async function fetchDailyAuthors(now = Date.now()) {
+// A new publication, not a change to old metadata. Ignore routine uptime notices.
+export function actionableIncidents(page, now) {
+  if (page?.page?.url !== 'https://status.claude.com' || !Array.isArray(page.incidents)) return [];
+  const found = [];
+  for (const row of page.incidents) {
+    if (!/^[a-z0-9]{12}$/.test(row?.id) || !row.name || !Array.isArray(row.incident_updates)) continue;
+    const latest = row.incident_updates.filter(u => u?.incident_id === row.id &&
+      Number.isFinite(Date.parse(u.created_at))).sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    const time = Date.parse(latest?.created_at);
+    if (!latest || latest.status !== row.status || !(time <= now && time > now - 24 * HOUR) ||
+        Date.parse(latest.display_at) > now || !/^(?:investigating|identified|monitoring|resolved)$/.test(row.status)) continue;
+    const body = plain(String(latest.body || ''));
+    if (body.length > 800 || !/\b(?:check (?:your |the )?files|do not|don't|workaround|please (?:retry|check|avoid|restart)|we recommend|start a new session)\b/i.test(body)) continue;
+    found.push({ handle:'status', url:page.page.url + '/incidents/' + row.id,
+      title:'Claude · ' + row.name + ' (' + row.status + ')', description:body,
+      published_date:new Date(time).toISOString() });
+  }
+  return found.sort((a,b) => Date.parse(b.published_date) - Date.parse(a.published_date)).slice(0,1);
+}
+
+export function taskComparisons(xml, now) {
+  const found = [];
+  for (const item of extractFeedItems(xml, {requireDate:true, limit:80})) {
+    const time = Date.parse(item.publishedAt);
+    if (!(time <= now && time > now - 24 * HOUR) || !/^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/.test(item.link) ||
+        !/大模型|GPT-|Gemini|Claude|DeepSeek/i.test(item.title) || !/排行|榜单|周榜|实测|评测/.test(item.title) ||
+        /疑似|曝光|或将|传闻/.test(item.title)) continue;
+    const description = plain(item.description).slice(0,850);
+    if (!/Arena|SWE-bench|Artificial Analysis/i.test(description) ||
+        !/编程|代码|前端|视频|图像|推理|写作/.test(description) || !/\d+\s*(?:分|名|%)/.test(description)) continue;
+    found.push({handle:'benchmark', url:item.link, title:item.title, description, published_date:new Date(time).toISOString()});
+  }
+  return found.sort((a,b) => Date.parse(b.published_date) - Date.parse(a.published_date)).slice(0,1);
+}
+
+export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = false } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   const errors = [];
@@ -118,6 +154,14 @@ export async function fetchDailyAuthors(now = Date.now()) {
       get('newsroom', 'https://openai.com/news/rss.xml', 64000).then(xml => changelogEntries(xml, now)),
       collect('tibo', 'https://www.codexreset-news.com/tibo?lang=en'),
       collect('authors', 'https://grossretention.com/on-x'),
+      ...(includeBriefing ? [
+        get('claude-status', 'https://status.claude.com/api/v2/incidents.json', 400000)
+          .then(raw => raw ? actionableIncidents(JSON.parse(raw), now) : [])
+          .catch(() => { errors.push('claude-status'); return []; }),
+        get('it-comparison', 'https://www.ithome.com/rss/', 450000)
+          .then(xml => taskComparisons(xml, now))
+          .catch(() => { errors.push('it-comparison'); return []; }),
+      ] : []),
       ...Array.from(RELEASES.keys(), async repo => {
         const raw = await get(repo, 'https://api.github.com/repos/' + repo + '/releases?per_page=3', 1500000);
         if (!raw) return [];
@@ -135,7 +179,7 @@ export async function prefetchDailyAuthors(kv, dateStr) {
   try {
     const key = dateStr + '-daily-authors';
     const cached = await getFromKV(kv, key);
-    const pack = cached || await fetchDailyAuthors();
+    const pack = cached || await fetchDailyAuthors(Date.now(), {includeBriefing:true});
     if (!cached && pack.items.length) await storeInKV(kv, key, pack, 86400);
     return { count: pack.items.length, errors: pack.errors, cached: Boolean(cached) };
   } catch {

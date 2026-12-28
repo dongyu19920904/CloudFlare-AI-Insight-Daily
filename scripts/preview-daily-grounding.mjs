@@ -3,9 +3,11 @@ import { handleScheduledDaily } from '../artifacts/scheduled-dry-run.mjs';
 import { withWorkerConfigDefaults } from '../src/workerConfig.js';
 import { extractGithubTopProjectsFromMarkdown, RECENT_GITHUB_TOP_PROJECTS_KEY } from '../src/githubTopProjectDedupe.js';
 import { rememberPublishedDailyFaq } from '../src/dailyStandaloneFaq.js';
-import { reviewPreviewEvents } from './dailyPreviewEvents.mjs';
+import { reviewPreviewEvents, reviewDailyRevision } from './dailyPreviewEvents.mjs';
 
 const date = process.env.TARGET_DATE;
+const revisionPath = process.env.DAILY_REVIEW_BASELINE;
+const earlierEdition = revisionPath ? await readFile(revisionPath,'utf8') : null;
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('TARGET_DATE required');
 const dir = 'artifacts/grounding-preview';
 await mkdir(dir, { recursive: true });
@@ -100,11 +102,20 @@ const env = { ...vars, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, ANTHROP
   },
 };
 let debug;
+const cutoff = Date.now();
 try {
   debug = await handleScheduledDaily({}, env, { waitUntil() {} }, date, { dryRun: true, preferCachedData: true });
 } finally { globalThis.fetch = originalFetch; }
 await writeFile(`${dir}/preview.md`, debug.dailyPreviewMarkdown || '');
 const events = reviewPreviewEvents(debug.dailyPreviewMarkdown || '', prompts);
+// Same-day redesigns need the actual earlier edition, not yesterday's issue.
+const comparison = reviewDailyRevision({
+  baseline: earlierEdition ?? recentEditions.at(-1)?.markdown,
+  markdown: debug.dailyPreviewMarkdown || '', prompt: prompts.find(p => /^TOP 候选 1:/m.test(p)), cutoff
+});
+comparison.basis = revisionPath ? 'provided-edition' : recentEditions.at(-1)?.day || 'missing';
+await writeFile(dir+'/reader-review.json', JSON.stringify(comparison,null,2));
+console.log('Editorial comparison (not an approval)',comparison.status,comparison.basis,comparison.unresolved);
 await writeFile(`${dir}/report.json`, JSON.stringify({ revision: process.env.GITHUB_SHA || null,
   published: false, sourceCacheAccess, modelCalls, events, debug }, null, 2));
 console.log(JSON.stringify({ published: false, modelCalls, wouldPublish: debug.dailyWouldPublish,
@@ -112,5 +123,6 @@ console.log(JSON.stringify({ published: false, modelCalls, wouldPublish: debug.d
 if (!debug.dailyWouldPublish) throw new Error('Full daily dry-run did not pass existing validation');
 if (!events.matched) throw new Error('No preview articles matched the original candidate inputs');
 if (events.duplicates.length) throw new Error('Review duplicate events across the generated news sections');
+if (revisionPath && comparison.unresolved.length) throw new Error('Revision not proven: '+comparison.unresolved.join(', '));
 if (/Meta.{0,30}音乐|Muse.{0,30}音乐生成/.test(debug.dailyPreviewMarkdown || '')) throw new Error('Meta category regression');
 if (/HN[^。\n]{0,50}(?:点赞|评论|点数|热度)|Hacker News[^。\n]{0,50}(?:点赞|评论|点数|热度)/i.test(debug.dailyPreviewMarkdown || '')) throw new Error('Discussion metadata leaked into the news');

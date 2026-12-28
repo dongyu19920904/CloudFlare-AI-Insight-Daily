@@ -668,3 +668,8 @@ test("daily output presentation removes volatile and low-value images", () => {
   assert.match(normalized, /pbs\.twimg\.com/);
   assert.equal(normalizeDailyOutputPresentation(normalized), normalized);
 });
+
+test('a version-specific release note is not expanded into a question inside a sentence', () => {
+  const block='### 9. 忘了哪次对话改过文件？可以搜工具记录了\n\n工具的 [候选版更新说明](https://github.com/a/b/releases/tag/v1-rc)写明了范围。';
+  assert.equal(normalizeDailyTopEvidenceLinkLabels(block), block);
+});
