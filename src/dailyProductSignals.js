@@ -132,7 +132,8 @@ export function productNews(items, previous = [], now = Date.now()) {
     if (event) seen.add(event);
     found.push({ type: 'news', source: signal.source, url: item.url, title: signal.title,
       description: compact(item.description), published_date: item.published_date,
-      details: { sourceKind: 'daily-product', change: signal.kind, preview: Boolean(item.preview) } });
+      details: { sourceKind: 'daily-product', change: signal.kind, preview: Boolean(item.preview),
+        ...(signal.kind === 'readerUpdate' && item.feedImage ? {feedImage:item.feedImage} : {}) } });
   }
   return found;
 }

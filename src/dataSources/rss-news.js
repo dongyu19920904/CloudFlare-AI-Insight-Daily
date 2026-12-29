@@ -128,7 +128,7 @@ function itemMatchesAiTopic(item, env) {
     return keywords.some((keyword) => containsKeyword(text, keyword));
 }
 
-export function extractFeedItems(xml, { requireDate = false, limit = Infinity } = {}) {
+export function extractFeedItems(xml, { requireDate = false, limit = Infinity, includeCover = false } = {}) {
     const items = [];
     const itemPattern = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
     let match;
@@ -140,7 +140,16 @@ export function extractFeedItems(xml, { requireDate = false, limit = Infinity } 
         const publishedAt = extractTag(block, ['pubDate', 'dc:date']) || (requireDate ? '' : new Date().toISOString());
         const authors = extractAllTags(block, ['dc:creator', 'author']);
         if (!title || !link) continue;
-        items.push({ title, link, description, publishedAt, authors });
+        const item = { title, link, description, publishedAt, authors };
+        // Opt-in only. RSS cover metadata belongs to this item, not the channel.
+        if (includeCover) {
+            const tags = block.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, '')
+                .match(/<(?:media:content|enclosure)\b[^>]*>/gi) || [];
+            const tag = tags.find(t => /\s(?:medium=["']image["']|type=["']image\/)/i.test(t));
+            const url = tag?.match(/\surl=["'](https:\/\/[^"'\s<>]+)["']/i)?.[1];
+            if (url) item.cover = decodeXmlEntities(url);
+        }
+        items.push(item);
         if (items.length >= limit) break;
     }
     return items;

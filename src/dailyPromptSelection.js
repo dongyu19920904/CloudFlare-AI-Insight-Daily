@@ -7,6 +7,7 @@ import { isOfficialAccountOpportunityUrl } from "./accountOpportunityUtils.js";
 import { extractTelegramDailyImageCandidate } from "./dailyTelegramImageArchive.js";
 import {
   dailySignalTime, dailySocialContentFingerprint, focusDailyDigestItem, getDailyEditorialPriority,
+  dailyItemBody, hasReaderDemo,
   isMajorDailyAcquisition, isMajorDailyProductUpdate, isTitleOnlyDailyItem, isUnconfirmedDailyModelRumor,
 } from './dailyEditorialSignals.js';
 import {
@@ -271,7 +272,14 @@ function scoreDailyPromptPresentation(candidate) {
   return score;
 }
 
+function hasEditingDemo(text) {
+  return /穿帮|入镜|抢镜|路人/.test(text) && /\b(?:AI|Agent)\b|智能体/i.test(text) &&
+    /视频|镜头|剪辑/.test(text) && /去掉|抹掉|擦掉|消除|移除/.test(text) &&
+    /追踪|逐帧|前后帧|遮罩|光影|时间轴/.test(text);
+}
+
 function hasVisualMishap(text) {
+  if (hasEditingDemo(text)) return true;
   return /我|自己|朋友|同事|开发者/.test(text) && /生成|建模|画了|渲染|做出来/.test(text) &&
     /(?:居然|结果却|粗糙|翻车|只能|只有).{0,45}(?:像.{1,10}一样|变成了|看起来像)/.test(text);
 }
@@ -359,7 +367,7 @@ function collectStandaloneFunStories(buckets) {
       if (item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
-      if (item.sourceType === 'socialMedia' && hasVisualMishap(story)) return true;
+      if (item.sourceType === 'socialMedia' && (hasVisualMishap(story) || hasEditingDemo(item.title + ' ' + story))) return true;
       return story.length >= 35 &&
         /我|自己|同事|朋友|网友|用户|程序员|开发者|\b(?:I|my|we)\b/i.test(story) &&
         /笑死|没想到|没料到|结果却|结果它|居然|竟然|反倒|反而|哭笑不得|翻车|尴尬|乌龙|阴差阳错|本来.{1,40}结果|原以为|turns out|instead of|ended up/i.test(story);
@@ -390,7 +398,7 @@ function hasAiRelevanceSignal(text) {
     AI_PRODUCT.test(text) ||
     /\b(ai|agi|llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|xai|grok|copilot|sora|llama|mistral|deepseek|qwen|kimi|cursor|codex|mcp|rag|agent|agentic|prompt|prompts|transformer|diffusion|embedding|inference|fine[-\s]?tuning|vibe\s*cod(?:e|ing))\b/i.test(text) ||
     /\b(machine learning|deep learning|computer vision|natural language|neural network|generative|autonomous agent)\b/i.test(text) ||
-    /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|推理|训练(?!营)|机器人.{0,60}(?:步态|越野|自主导航|避障|自主行走|抓取|运动控制)|提示词|开源模型|本地模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
+    /人工智能|大模型|生成式|智能体|多模态|机器学习|深度学习|神经网络|算力|推理|训练(?!营)|机器人.{0,60}(?:步态|越野|自主导航|避障|自主行走|抓取|运动控制)|提示词|开源模型|本地模型|语音(?:识别|合成)模型|AI原生|AI化|AI产品|AI工具|AI生图|AI芯片|寒武纪|Vibe Coding/i.test(text)
   );
 }
 
@@ -443,6 +451,18 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.description || "",
   ].join(" ");
   const headline = candidate?.title || "";
+  // Do not let engagement counters or a collection of links turn a reaction
+  // into reporting. Keep short posts that actually show an action or result.
+  if (candidate.sourceType === 'socialMedia' || /^https?:\/\/t\.me\//i.test(candidate.url)) {
+    const story = dailyItemBody(candidate).split(/💬\s*\d+\s*🔄|⚡\s*Powered by/i)[0]
+      .replace(/https?:\/\/\S+/g, '').trim();
+    if (story.length < 52 && /笑死|传教|太牛|刷屏|有点意思|看图|真没想到/.test(story) &&
+        !/实测|支持|上线|发布|输入|输出|消耗|导出|耗时|步骤/.test(story)) return false;
+    if (story.length < 155 && /讲得.{0,6}透|值得细看|值得一读|推荐阅读/.test(story) &&
+        !/具体做法|步骤|例如|首先|先.{1,16}再|从.{1,12}降到/.test(story)) return false;
+  }
+  if (/^https?:\/\/news\.ycombinator\.com\//.test(candidate.url) &&
+      /^(?:Already flagged|Currently being processed):/i.test(String(candidate.description || '').trim())) return false;
   // An invitation is not coverage of the event. Never recycle a check-in guide as news.
   if (/峰会|大会|发布会|论坛|沙龙/.test(headline) &&
       (/倒计时|现场见|报名|参会指南/.test(headline) && /参会指南|扫码报名|报名入口|签到时间|立即报名/.test(candidate.plainText) ||
@@ -467,7 +487,8 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     return false;
   }
 
-  if (/(?:纪录片|电影|首映|导演)/.test(headline) && !hasStrongAiRelevanceSignal(headline)) {
+  const editingDemo = hasEditingDemo(headline + ' ' + (candidate.plainText || ''));
+  if (/(?:纪录片|电影|首映|导演)/.test(headline) && !hasStrongAiRelevanceSignal(headline) && !editingDemo) {
     return false;
   }
 
@@ -479,7 +500,7 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     return false;
   }
 
-  if (hasNonAiHeadlineNoise(titleAndDescription) && !hasStrongAiRelevanceSignal(headline)) {
+  if (hasNonAiHeadlineNoise(titleAndDescription) && !hasStrongAiRelevanceSignal(headline) && !editingDemo) {
     return false;
   }
 
@@ -489,7 +510,7 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.plainText || "",
   ].join(" ");
 
-  if (hasNonAiTopicNoise(topicText) && !hasStrongAiRelevanceSignal(headline)) {
+  if (hasNonAiTopicNoise(topicText) && !hasStrongAiRelevanceSignal(headline) && !editingDemo) {
     return false;
   }
 
@@ -500,7 +521,7 @@ function isAiRelevantDailyPromptCandidate(candidate) {
     candidate?.url || "",
   ].join(" ");
 
-  return Boolean(candidate.change) || hasAiRelevanceSignal(text);
+  return Boolean(candidate.change) || editingDemo || hasAiRelevanceSignal(text);
 }
 
 function isDailyTrendingProjectCandidate(candidate) {
@@ -673,6 +694,7 @@ function buildDailyPromptCandidate(item) {
           ? (item.details.preview ? '预发布版，不是稳定版。' : '只谈该版本。') + '只挑影响最大的一项。标题先写哪个麻烦解决了，版本号放正文。给一个不碰生产数据的小测试，不写安装命令、只需升级、其他组件无影响等未经证明的结论。'
           : change === 'incident' ? '服务状态原文。先说受影响的人现在要检查什么。区分故障时间与更新日期，保留时区、已恢复状态和不要做的事；可能受影响不等于已丢失。'
           : change === 'response' ? '当事人回应。用 Source 的 @账号署名，不猜职务。区分做了什么、明确否认了什么、现在是否结束。不可推及所有账号、保证安全、补写未来承诺或升级成公司公告。'
+          : change === 'readerUpdate' && hasReaderDemo(excerpt) ? '媒体报道，须署名。用演示中的动作和结果开头。具体说谁能试、在哪验证、还有哪些限制。预览不等于安装或交付，不把报道日期当作上线日。'
           : change === 'readerUpdate' ? '媒体报道，须署名。推理档位用同一道题对照，先用哪档、什么情况再调高？权益变化写一项开始计量和一项仍不计量的功能。用量限制不是全部收费。只写资料明示的范围，不写价格、退款或购买承诺，不把报道日期当作上线日。'
           : change === 'comparison' ? '媒体榜单。写清统计期、一个具体任务与参照组。用户选工具该看哪一列？给一个同题比较的方法。不同赛道分数不可横比，入榜不等于发布。'
           : change === 'reset' ? '只写原帖明说的产品和套餐，给读者核对用量的办法。不得推断所有人到账或推送周期。'
@@ -913,6 +935,11 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       const telegramImage = extractTelegramDailyImageCandidate(item);
       if (telegramImage) telegramImageCandidates.push(telegramImage);
       candidate.editorialPriority = getDailyEditorialPriority(candidate, editorialTime);
+      // A previous-day media recap can still fill an ordinary slot. Don't
+      // stack the product-launch bonus on top of the radar discovery score.
+      const hours = (editorialTime - Date.parse(candidate.published_date)) / 3600000;
+      candidate.olderRadarReport = item.details?.sourceKind === 'radar-media' && hours >= 24;
+      if (candidate.olderRadarReport) candidate.editorialPriority = Math.min(candidate.editorialPriority, 0);
       if (candidate.change && !candidate.isWelfare) {
         // A first-party, actionable change can compete, but doesn't buy a fixed slot.
         const age = editorialTime - Date.parse(candidate.published_date);
@@ -922,7 +949,8 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         const choice = candidate.change === 'readerUpdate' && age < 12 * 3600000 &&
           /推理强度|推理档位|推理模式|上下文长度|免费额度/.test(candidate.title) &&
           /默认|建议|推荐|仅限/.test(candidate.description);
-        const priority = { incident:96, reset:85, response:80, comparison:55, readerUpdate:choice ? 104 : 62 }[candidate.change] ??
+        const demo = candidate.change === 'readerUpdate' && age < 12 * 3600000 && hasReaderDemo(candidate.plainText);
+        const priority = { incident:96, reset:85, response:80, comparison:55, readerUpdate:demo ? 112 : choice ? 104 : 62 }[candidate.change] ??
           (candidate.productRelease ? (item.details.preview ? 24 : age < 24 * 3600000 ? 60 : 42) : 68);
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
@@ -932,14 +960,21 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
       if (['news','socialMedia'].includes(candidate.sourceType) && !candidate.change &&
           !candidate.radarScore && !candidate.isLowEvidenceAiWorkflowPitch && !candidate.isWelfare) {
         const age = editorialTime - dailySignalTime(item);
+        // Let an inspectable before/after clip compete for its author's one
+        // place. The existing fun reservation still enforces a single use.
+        if (age >= 0 && age < 86400000 && candidate.sourceType === 'socialMedia' &&
+            hasEditingDemo(candidate.title + ' ' + candidate.plainText)) candidate.score += 14;
+        if (age >= 0 && age < 86400000 && candidate.sourceType === 'socialMedia' &&
+            /(?:^|\s)1[、.][\s\S]{10,260}(?:^|\s)2[、.]/.test(candidate.plainText) &&
+            /点击|选中|拖入|上传|打开/.test(candidate.plainText) &&
+            /自动显示|保持.{1,8}不变|对照|对比|导出/.test(candidate.plainText)) candidate.score += 16;
         if (age >= 0 && age < 86400000 && !/吓哭|震惊|炸锅|没法活|遥遥领先|求助/.test(candidate.title) &&
             readerAngle(candidate.itemText)) candidate.score += 12;
       }
       // A syndicated experiment shouldn't inherit two freshness bonuses from
       // both its discovery rank and its editorial score well into the next day.
-      const hours = (editorialTime - Date.parse(candidate.published_date)) / 3600000;
       if (candidate.radarScore && item.details?.sourceKind === 'radar-media' && hours > 12)
-        candidate.score -= Math.min(candidate.radarScore, hours > 24 ? 36 : 22);
+        candidate.score -= candidate.olderRadarReport ? candidate.radarScore : Math.min(candidate.radarScore, 22);
 
       if (!buckets.has(candidate.sourceType)) {
         buckets.set(candidate.sourceType, []);
@@ -1026,7 +1061,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
     .flat()
     .filter((candidate) => candidate.sourceType !== 'project' &&
       (candidate.isOfficialMajorModelLaunch || candidate.isFirstPartyMajorModelLaunch || candidate.editorialPriority >= 45 ||
-        (candidate.radarScore >= 60 && !candidate.isWelfare)))
+        (candidate.radarScore >= 60 && !candidate.olderRadarReport && !candidate.isWelfare)))
     .sort((left, right) => right.score - left.score);
   let selectedPriorityLaunches = 0;
   for (const candidate of priorityLaunches) {

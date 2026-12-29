@@ -5,7 +5,7 @@ import {
   DAILY_SOCIAL_TARGET,
   DAILY_TOP_TARGET,
 } from "./dailyContentRules.js";
-import { isMajorDailyProductUpdate, promptItemEditorialData } from './dailyEditorialSignals.js';
+import { hasReaderDemo, isMajorDailyProductUpdate, promptItemEditorialData } from './dailyEditorialSignals.js';
 import { isDailySourceUrl } from './dailyMarkdownItems.js';
 import { productEventKey } from './dailyProductSignals.js';
 
@@ -443,7 +443,8 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
       "来自不同语种的候选按同一标准写。不要因英文材料而改用其他栏目里的中文转述。先说谁能做什么，再给一个原文支持的具体操作。保留语言、地区、计费和分批推送限制；rolling out 不能写成全量，原文的 today 不是日报当天。链接圈动作，不复述标题。不要写‘仅有摘要’等编审说明。",
       "一个产品更新只占一次。演示和评论不能再单独复述同一功能。不要照译外媒标题，也不要把媒体报道说成官方宣布。",
     ] : []),
-    "标题和首句也要保留证据边界。个人自述写成个例，估算注明估算；净值为负只说明反对多于支持，不能据此说过半。项目简介没写适配平台就别猜。事实与限制分成短句，不靠推断补字数。",
+    "首句就写变化或反差。个人自述写成个例，用‘一位用户试了…’‘作者说…’直接归因，别反复写‘这是…不是…’或‘原文未提供…’。不要从报道没提到推断官方未回应。标题也要限定范围，估算注明估算；净值为负不代表过半。项目简介没写适配平台就别猜。新增星数不能证明排名第一。",
+    "有演示，讲清输入了什么、屏幕哪一处变了、还差哪一步。给读者一个可以自己做的小对照，不能把建议写成实测。链接圈住能证明这件事的短语，别再给标题加一遍链接。转帖里的猜测、例子、玩笑不算发布。不要把原文的今天照抄成出刊日。",
     "每条给读者一个记得住的细节：前后差在哪、哪一步容易错，或怎样自己验证。先用一句短话点破反差，正文把链接放到关键动作上，别在末尾另挂‘原帖附图’。没有官宣的名额或套餐不下结论。",
     "本轮不从已有栏目改写趣闻，趣闻另有专稿。图片地址不是新闻来源。不要把收录、转载或讨论日期当原文发布日期。",
   ].join("\n");
@@ -554,6 +555,7 @@ export function readerAngle(item) {
   const body = promptItemEditorialData(item).plainText
     .replace(/\[(?:图片|视频)[^\]]*\]|https?:\/\/\S+/g,' ').slice(0,720);
   if (body.trim().length < 16) return '';
+  if (hasReaderDemo(body)) return '先还原演示的一个动作，指出变化在哪看；把仍需的条件和能直接做的事分开';
   if (/解决了|排查|修复|故障|报错|卡顿|troubleshoot/i.test(body) &&
       /原因|尝试|原来|发现|重现|步骤|修改|恢复|终于|确认/.test(body))
     return '问题卡在哪一步，怎样才算恢复？个例不推广';

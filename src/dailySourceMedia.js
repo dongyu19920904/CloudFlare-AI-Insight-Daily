@@ -141,7 +141,10 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
   }
   // Late project sections must share the bounded page budget with earlier news.
   const isRepository = target => /^https:\/\/github\.com\/[^/]+\/[^/?#]+\/?$/.test(target.link.url);
-  targets.sort((a, b) => Number(isRepository(b)) - Number(isRepository(a)));
+  // Probe a known article image directly. Never pass unverified feed URLs to
+  // the writer or spend two requests fetching the same article and its cover.
+  const priority = t => t.item?.details?.feedImage ? 2 : Number(isRepository(t));
+  targets.sort((a, b) => priority(b) - priority(a));
   async function request(value, headers = {}) {
     let url = publicUrl(value);
     if (!url) throw new Error('non-public-source-url');
@@ -193,6 +196,16 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
     try {
       let images = extractSourcePageImages(item?.details?.content_html || '', link.url, { readme: true })
         .map((image) => ({ ...image, origin: 'cached-post' }));
+      const cover = item?.details?.feedImage;
+      if (!images.length && cover && dailyMediaSourceKey(item.url) === dailyMediaSourceKey(link.url)) {
+        const verifiedHost = [
+          ['https://www.ithome.com/', 'https://img.ithome.com/newsuploadfiles/'],
+          ['https://www.androidauthority.com/', 'https://www.androidauthority.com/wp-content/uploads/'],
+          ['https://www.techradar.com/', 'https://cdn.mos.cms.futurecdn.net/'],
+        ].some(([site, cdn]) => item.url.startsWith(site) && typeof cover === 'string' && cover.startsWith(cdn));
+        const url = verifiedHost && usefulImage(cover, link.url);
+        if (url) images.push({url, origin:'article-cover'});
+      }
       if (!images.length) {
         if (/^https:\/\/(?:x\.com|twitter\.com|t\.me)\//i.test(link.url)) { row.status = 'no-cached-stable-media'; return; }
         if (pageCount >= 8) { row.status = 'media-page-budget'; return; }
@@ -245,7 +258,8 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
       for (const image of images.slice(0, 2)) {
         try {
           if (!await imageWorks(image.url)) continue;
-          const caption = `${row.title.replace(/[\[\]"'\r\n]+/g, ' ').slice(0, 45)} · ${image.origin === 'readme' ? 'README 展示图' : image.origin === 'project-doc' ? '项目文档原图' : image.origin === 'article-cover' ? '原文封面' : '原文配图'}`;
+          const kind = image.origin === 'readme' ? 'README 展示图' : image.origin === 'project-doc' ? '项目文档原图' : image.origin === 'article-cover' ? '原文封面' : '原文配图';
+          const caption = row.title.replace(/[\[\]"'\r\n]+/g, ' ').slice(0, 45 - kind.length).trim() + ' · ' + kind;
           candidates.push({ url: link.url, title: caption, placeholders: [`![${caption}](${image.url} "${caption}")`] });
           row.status = 'verified'; row.imageUrl = image.url; row.origin = image.origin;
           return;

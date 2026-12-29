@@ -2,6 +2,7 @@ import { dailyInlineLinkRanges, extractDailyMarkdownLinks, extractNumberedDailyI
 import { dailyMediaSourceKey as key } from './dailySourceMedia.js';
 import { analyzeDailyReadability } from './dailyWritingQuality.js';
 import { DAILY_OPEN_SOURCE_TARGET } from './dailyContentRules.js';
+import { hasReaderDemo } from './dailyEditorialSignals.js';
 
 const sourceUrl = item => item.match(/^Url:[ \t]*(https:\/\/[^\s<>()[\]]+)[ \t]*$/im)?.[1];
 const summary = item => item.match(/^Content Summary:[ \t]*(.+)$/im)?.[1] || '';
@@ -92,7 +93,8 @@ function readerLead(item, url) {
     return ['找找这辆马车的穿帮点：看乘客，再看马',
       '**先别数手指，看方向。** TechRadar 报道，' + edit[2] + ' 的新片里有一段黑白闪回。' +
       '车上的两个人朝一边，**拉车的马却朝另一边** 🐴。报道说，' + edit[1] + ' 已经[修改了这段画面](' +
-      url + ')。下次检查 AI 视频，除了看单个物体，还可以多看一眼：**它们的动作对得上吗？**'];
+      url + ')。下次检查 AI 视频，除了看单个物体，还可以多看一眼：**它们的动作对得上吗？**',
+      edit[1] + ' 修改了一段穿帮镜头。车上人和马各朝一边，检查 AI 视频也得看动作能否对上。'];
   }
   const verdict = evidence.match(/^In a ([\w.-]{2,24}) study, ([\w.-]+(?: [\w.-]+){0,2}) lost to human finalists in The New Yorker's cartoon caption contest (\d{1,2}) percent of the time\./);
   if (verdict && /^Evidence Scope: 媒体报道/m.test(item) &&
@@ -294,7 +296,7 @@ function separateClaim(text) {
 // clauses. Never split link text, code, quotations or conditional statements.
 function compactProse(section) {
   const top = /^##[^\n]*今日焦点/.test(section);
-  if (!top && !/^##[^\n]*(?:开源\s*TOP|社媒精选)/.test(section)) return section;
+  if (!top && !/^##[^\n]*(?:开源\s*TOP|社媒精选|行业展望与社会影响|行业变化与个人影响)/.test(section)) return section;
   if (section.includes('~~~') || section.includes('\x60\x60\x60')) return section;
   return section.split(/(?=^### )/m).map(block => {
     if (!block.startsWith('### ')) return block;
@@ -309,6 +311,11 @@ function compactProse(section) {
         if (!analyzeDailyReadability(restore(sentence)).overlongSentenceCount ||
             /如果|除非|只要|因为|虽然|即使|只有|假如|一旦|不但/.test(sentence)) return sentence;
         return sentence
+          .replace(/，(?=账号注册地为|该用户|团队随后|参与者随后|受试者随后|总 Stars? (?:已达|为)|代码加权重|内测.{1,6}后|但底层|主题是|视频自动)/g,'。')
+          .replace(/，并内置(?=名为)/g,'。它还内置')
+          .replace(/(Python 框架)，面向/g,'$1。它面向')
+          .replace(/(演示了.{1,6}场景)：(?=点击)/g, '$1。')
+          .replace(/(即可[^、\n]{2,18})、(?=视频自动)/g, '$1。')
           .replace(/(《[^》\n]{4,65}》)在 ([^，\n]{1,24}) 上线后，(?=片中)/g,'$1已在 $2 上线。')
           .replace(/(搜索和读取|读取和搜索|读取并搜索) ([\w.-]+(?:、[\w.\p{Script=Han}-]+){3,10})等平台(?:的(公开))?内容/u,'$1多个平台的$3内容。包括 $2 等')
           .replace(/(动作序列、地图)，以及可在/g,'$1。还能生成可在')
@@ -397,7 +404,7 @@ export function scopeDailyClaims(markdown, items) {
             (m,before,name,action,href) => repo === name && links[0].url === href
               ? before + '[' + name + '](' + href + ')' + action : m);
           // Stars Today is a count, not a rank. A conversion format isn't a guarantee.
-          block = block.replace(/，是(?:本日|今日)(?:日榜)?增量最高的 AI 项目(?=。)/g,'');
+          block = block.replace(/，是(?:本日|今日|当日)(?:日榜)?(?:增量|涨幅|增幅)最高的 AI 项目(?=。)/g,'');
           if (!/表格|公式|多栏/.test(description)) {
             block = block.replace(/，针对表格、公式和多栏排版保留结构，/g,'。');
           }
@@ -477,7 +484,14 @@ export function scopeDailyClaims(markdown, items) {
       if (date && !fun) dates.add(date);
       const text = block.split(/\r?\n(?=!\[|<video|<img|---)/, 1)[0];
       let fixed = text;
-      if (!fun) fixed = scopeNews(text, source);
+      if (!fun) {
+        fixed = scopeNews(text, source);
+        // Remove an editorial label only if the text immediately names the
+        // speaker AND the headline already scopes the claim to one person.
+        if (/^### \d+\. (?:一位|一名|有位|一则)/.test(fixed)) {
+          fixed = fixed.replace(/^\*\*这是(?:单个用户的反馈|创始人自述|个人经历|用户个例)，不是(?:官方限制说明|产品发布|官方公告)。\*\*[ \t]*((?:\p{Extended_Pictographic}\uFE0F?[ \t]*)?)((?:(?:LINUX DO|[\w.]+)[ \t]+)?用户[ \t]+[\w.@\p{L} -]{1,30}?)([ \t]*\[)/mu, '$1**$2**$3');
+        }
+      }
       else if (/歌词翻译[^。]*。官方列出的语言/.test(source) && /歌词翻译/.test(text)) {
         fixed = text.replace(/官方支持语言列了(?=[^。]{1,32}种。)/, '歌词翻译支持的语言有')
           .replace(/哼的那段旋律完好保留了，歌词翻译的语言列表里，/, '翻到最后，');
@@ -506,17 +520,28 @@ export function scopeDailyClaims(markdown, items) {
     // The summary is generated separately. When we have three independently
     // grounded takeaways, keep it in sync with the final TOP, not an earlier draft.
     const briefs = new Set();
+    let demo;
     for (const block of top.split(/^### \d+\. /m).slice(1)) {
       const links = extractDailyMarkdownLinks(block);
       const url = links.length === 1 && links[0].url;
       const item = url && sources.get(url);
       const lead = item && readerLead(item,url);
+      // Include a fresh demo that doesn't have a bespoke rewrite. Use a complete
+      // clause found verbatim in the evidence, not an invented model takeaway.
+      if (!demo && !lead && item && /^Evidence Scope: 媒体报道/m.test(item) && hasReaderDemo(summary(item))) {
+        const [title] = block.split('\n');
+        const fact = item.match(/^News Title: ([^，。！？：:\n]{8,48})/m)?.[1];
+        const product = fact?.match(/(?:^|为\s*)([A-Za-z][\w.-]{2,}(?: [A-Za-z][\w.-]+)?)\s*(?=新增|已开放|正式上线|现已支持)/)?.[1];
+        if (product && title.includes(product) && summary(item).includes(product) &&
+            !/[\x60*<>\[\]]|消息称|可能|将于|或将|即将|疑似|据传|未能|取消/.test(fact)) demo = fact + '。';
+      }
       if (lead?.[2] && block.startsWith(lead[0] + '\n') && lead[2].length <= 78) briefs.add(lead[2]);
       if (briefs.size === 3) break;
     }
-    if (briefs.size === 3 && !section.includes('](')) {
+    const lines = briefs.size === 2 && demo ? [demo, ...briefs] : [...briefs];
+    if (new Set(lines).size === 3 && !section.includes('](')) {
       const compiled = section.replace(/^(\x60{3}[ \t]*\r?\n)[^\x60]+?(\r?\n\x60{3})/m,
-        (_,open,close) => open + [...briefs].join('\n') + close);
+        (_,open,close) => open + lines.join('\n') + close);
       return compiled;
     }
     const reports = [...sources].filter(([url,item]) => /^Evidence Scope: 媒体报道/m.test(item) && top.includes('](' + url + ')'));
