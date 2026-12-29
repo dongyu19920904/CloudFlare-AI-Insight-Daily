@@ -355,6 +355,8 @@ test('reader updates need the dated publisher text, not a teaser, a launch rumou
   const hit=update();
   assert.equal(hit[0].url,it);
   assert.match(top(productNews(hit,[],now))[0],/媒体报道，须署名/);
+  assert.match(top(productNews(hit,[],now))[0],/档位用同一道题/);
+  assert.doesNotMatch(top(productNews(hit,[],now))[0],/开始计量/);
   const launch=productNews(hit,[],now);
   assert.equal(top(launch.concat(productNews([deploy],[],now)))[0].includes(it),true);
   assert.equal(top([{...launch[0],published_date:ago(24)}]).length,0);
@@ -366,6 +368,8 @@ test('reader updates need the dated publisher text, not a teaser, a launch rumou
   const body='Rabbit has released its R1 Rebirth update, ending unlimited free access to the device’s AI features. Translation and audio summaries now count against a usage allowance, though alarms and timers stay free.';
   const loss=update('Rabbit R1 ends free AI features, and owners now need a plan',body,mobile,3,'mobile');
   assert.equal(loss[0].url,mobile);
+  assert.match(top(productNews(loss,[],now))[0],/开始计量/);
+  assert.doesNotMatch(top(productNews(loss,[],now))[0],/档位用同一道题/);
   const detailed=update('Rabbit R1 ends free AI features, pay $20 or use your API key',body+' Old price: $20.',mobile,3,'mobile')[0];
   const flagged=lead=>validateDailyPublication({summaryText:'功能变化',pageMarkdown:
     '## **今日焦点 TOP 1**\n\n### 1. R1 基础问答开始计量\n\n**'+lead+'。** [计量说明]('+mobile+')。\n\n## 其他\n'

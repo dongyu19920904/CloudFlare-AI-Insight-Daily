@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {prefetchCloudKnowledge,parseKnowledgePost} from '../src/cloudKnowledge.js';
-import {readDailyKnowledge,knowledgeKey} from '../src/dailyKnowledge.js';
+import {readDailyKnowledge,knowledgeKey,loadKnowledgePacket} from '../src/dailyKnowledge.js';
+import {finishKnowledge} from '../src/dailyPractice.js';
 
 const day='2026-12-27', at=t=>Date.parse(day+'T'+t+':00+08:00');
 const now=at('08:51'), issued=new Date(now-12*3600000).toISOString();
@@ -24,7 +25,7 @@ function fixture(t) {
   const kv={get:async k=>data.get(k)??null,put:async(k,v,o)=>{writes.push([k,o]);data.set(k,v);}};
   const setup={ranking:[row],post:raw(),calls,data,writes,kv};
   t.mock.method(globalThis,'fetch',async(href,opts)=>{
-    calls.push(href); assert.equal(opts.redirect,'error');
+    calls.push(href); assert.equal(opts.redirect,'manual');
     if(href==='https://xzhishu.com/rankings/articles/ai?range=24h')
       return new Response(html(setup.ranking),{status:setup.http??200,headers:{'content-type':'text/html'}});
     assert.equal(href,'https://api.fxtwitter.com/2/status/'+id);
@@ -33,6 +34,23 @@ function fixture(t) {
   setup.run=(time=now)=>prefetchCloudKnowledge(kv,day,()=>time);
   return setup;
 }
+test('read early, render once even after four minutes, recheck ranked post age on insertion',async t=>{
+  const f=fixture(t);
+  assert.equal((await f.run()).reason,'stored');
+  t.mock.timers.enable({apis:['Date'],now:at('09:00')});
+  const packet=await loadKnowledgePacket(f.kv,day,Date.now());
+  t.mock.timers.tick(264000);
+  const actual=await finishKnowledge(base,packet,day,[],[],valid);
+  assert.equal(actual.kind,'ranked');
+  assert.equal(actual.selected,id);
+  assert.equal((await finishKnowledge(actual.markdown,packet,day,[],[],valid)).markdown,actual.markdown);
+  assert.equal((await finishKnowledge(base,packet,day,[],[],valid,now+12*3600000)).markdown,base);
+});
+test('stop at redirect on the second request, no third fetch or write',async t=>{
+  const f=fixture(t);f.fx=302;
+  assert.equal((await f.run()).reason,'original-http-302');
+  assert.equal(f.calls.length,2);assert.equal(f.writes.length,0);
+});
 test('08:50 cloud prefetch needs no local file; first publication and backup each insert the same single exercise',async t=>{
   const f=fixture(t);
   const out=await f.run();
@@ -90,7 +108,7 @@ test('outside window, stale at backup, too little heat, unknown author or unexpe
   assert.equal(f.calls.length,1);
   assert.equal(f.writes.length,0);
 });
-for(const http of [403,429])test('stop at public source HTTP '+http+' without trying another channel',async t=>{
+for(const http of [301,302,307,403,429])test('stop at public source HTTP '+http+' without trying another channel',async t=>{
   const f=fixture(t);f.http=http;
   assert.equal((await f.run()).reason,'ranking-http-'+http);
   assert.equal(f.calls.length,1);assert.equal(f.writes.length,0);

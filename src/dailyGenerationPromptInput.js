@@ -435,7 +435,7 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     `在完成以上预留后，再从剩余候选中写满今日焦点 TOP ${DAILY_TOP_TARGET}；不得重复使用同一事件。`,
     `TOP 候选已经过程序化 AI 相关性筛选；如果其中仍有明显泛生活内容，只能用去重替换素材替换。明确 TOP 候选达到 ${DAILY_TOP_TARGET} 条时必须逐条写满 ${DAILY_TOP_TARGET} 条，不得凭主观判断自行减为 6-9 条；只有明确候选确实不足时才按实际数量输出，且不得挪用专用区素材凑数。`,
     "候选编号、筛选数量、淘汰原因和补位过程只用于内部选择，绝不能写进最终正文。TOP 按下面给出的候选顺序写，不要把尾部的个人体验或小工具提升为第一条；替换素材放在被替换的位置。",
-    "头三条给出可验证的细节：对比试验写清换了什么条件，生活案例写一个具体的人做出了什么，产品更新给读者一个能自己验证的小动作。建议用‘不妨试试’，不能写成原作者实测。没写流程的短讯，不补操作步骤、资格、界面位置或行业趋势。",
+    "十条都要给读者一处具体收获，不要前三条讲怎么用、后七条念通稿。用原文的场景当开头，别让‘这是一条…’‘不是官方…’抢走首句。头三条各讲一个可核细节。个例和未确认的范围就近交代一次。建议不能写成原作者实测；材料不够就换去重备用，不虚构步骤、资格、界面或趋势。",
     "论坛个人遭遇只能写成个例，标题和加粗句也要标明是用户反馈。用户转述‘官方允许’不等于官方规格，时长不是帧数。拒答或风控不是购机、购号理由，不放进相关问题。",
     "每条焦点正文必须把该候选的 Url 字段原样写进 [关键事实](原始地址)。先写这句链接，再补说明；末尾几条和社媒候选也一样。逐条核对，不复用其他条目的地址。摘要内提及的仓库、引用帖、图片不能代替该字段；换素材时正文和链接一起换。",
     ...(topCandidateItems.some(item => item.includes("Evidence Scope:")) ? [
@@ -445,7 +445,7 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
     ] : []),
     "首句就写变化或反差。个人自述写成个例，用‘一位用户试了…’‘作者说…’直接归因，别反复写‘这是…不是…’或‘原文未提供…’。不要从报道没提到推断官方未回应。标题也要限定范围，估算注明估算；净值为负不代表过半。项目简介没写适配平台就别猜。新增星数不能证明排名第一。",
     "有演示，讲清输入了什么、屏幕哪一处变了、还差哪一步。给读者一个可以自己做的小对照，不能把建议写成实测。链接圈住能证明这件事的短语，别再给标题加一遍链接。转帖里的猜测、例子、玩笑不算发布。不要把原文的今天照抄成出刊日。",
-    "每条给读者一个记得住的细节：前后差在哪、哪一步容易错，或怎样自己验证。先用一句短话点破反差，正文把链接放到关键动作上，别在末尾另挂‘原帖附图’。没有官宣的名额或套餐不下结论。",
+    "按素材换讲法，别每条都用问句、教程或劝告收尾。额度看变化前后还有哪些动作不受影响；演示先让读者找画面里一处反常，再揭晓；实测点出只改哪一个条件、结果差在哪；复盘写原本想做什么，哪次碰壁改变了做法。缺证不补剧情。链接圈住证据，不重复标题。不另写知识干货。",
     "本轮不从已有栏目改写趣闻，趣闻另有专稿。图片地址不是新闻来源。不要把收录、转载或讨论日期当原文发布日期。",
   ].join("\n");
   const numberedTopCandidates = topCandidateItems
@@ -552,10 +552,27 @@ export function buildDailyGenerationPromptInput(selectedContentItems = [], daily
 // Choose a question for the writer, never a canned headline or a product claim.
 // Only the actual source text counts; strip links, captions and boilerplate first.
 export function readerAngle(item) {
-  const body = promptItemEditorialData(item).plainText
+  const {title,plainText}=promptItemEditorialData(item);
+  const body = plainText
     .replace(/\[(?:图片|视频)[^\]]*\]|https?:\/\/\S+/g,' ').slice(0,720);
   if (body.trim().length < 16) return '';
   if (hasReaderDemo(body)) return '先还原演示的一个动作，指出变化在哪看；把仍需的条件和能直接做的事分开';
+  if (/穿帮|continuity error|AI error|AI glitch/i.test(body) && /画面|镜头|scene|sequence|montage/i.test(body))
+    return '先让人猜这一帧哪里不对，揭晓两处可见细节，再说后续；原因不明就不猜';
+  if (/内测|试运营|上线后/.test(body) && /暂停|收窄|转向|退了一步|砍掉/.test(title+' '+body))
+    return '先对比原来做的大东西和后来留下的小功能。是什么反馈让作者收手？别替作者推断';
+  if (/对照阅读|对比阅读|双语/.test(body) && /翻译|译文/.test(body))
+    return '只演示一种具体用法，指出原文和译文在哪里对照；分清免费范围，别替促销背书';
+  if (/章节直达|访谈实录|精编文稿|访谈整理/.test(body) && /主持|原视频|播客/.test(body))
+    return '挑一个有回答的分歧，写清谁拿什么例子解释；章节目录不能当结论，区分原访谈和整理日期';
+  if (/草案|公开征求意见/.test(body))
+    return '写提议涉及的具体行为和进度，不把审议当生效，不编执行日期';
+  if (/播客|录音|访谈/.test(body) && /剪成|重剪|二创/.test(body))
+    return '同一段原素材变成了什么？挑一个有出处的剪辑选择，区分成片和制作步骤';
+  if (/额度|限额|配额/.test(body) && /结账|无法购买|支付失败/.test(body))
+    return '区分这位用户在哪一步卡住、之前哪些操作正常，不替平台下政策结论';
+  if (/字节|bytes/i.test(body) && /模型|model/i.test(body) && /图片|图像|image|数字/i.test(body))
+    return '先让读者猜输入和模型哪个更大，再用同一单位揭晓；说清是在什么样本上测的';
   if (/解决了|排查|修复|故障|报错|卡顿|troubleshoot/i.test(body) &&
       /原因|尝试|原来|发现|重现|步骤|修改|恢复|终于|确认/.test(body))
     return '问题卡在哪一步，怎样才算恢复？个例不推广';

@@ -110,12 +110,14 @@ export async function draftKnowledge(row, post, day) {
 }
 
 async function readPublic(url, format, signal) {
-  const res=await fetch(url,{redirect:'error',signal,headers:{Accept:format}});
+  // workerd rejects redirect:'error' at Request construction. Never follow a Location.
+  const res=await fetch(url,{redirect:'manual',signal,headers:{Accept:format}});
   const max=2000000;
   if (res.status!==200 || !res.headers.get('content-type')?.toLowerCase().startsWith(format) ||
       Number(res.headers.get('content-length'))>max || !res.body) {
     res.body?.cancel().catch(()=>{});
-    throw Error('http-'+res.status);
+    throw Error(res.status!==200 ? 'http-'+res.status :
+      Number(res.headers.get('content-length'))>max ? 'size' : 'invalid-response');
   }
   const reader=res.body.getReader(), decoder=new TextDecoder();
   let total=0, text='';
@@ -184,7 +186,8 @@ async function collect(kv,day,clock,signal) {
     }
     return result(reason);
   } catch(e) {
-    const code=/^http-\d{3}$/.test(e?.message) ? e.message : 'unavailable';
+    const code=/^(?:http-\d{3}|size|invalid-response)$/.test(e?.message) ? e.message :
+      e instanceof TypeError ? 'request-error' : e instanceof SyntaxError ? 'invalid-data' : 'unavailable';
     return result(signal.aborted ? 'timeout' : stage+'-'+code);
   }
 }
