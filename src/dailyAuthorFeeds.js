@@ -133,7 +133,7 @@ export function readerUpdates(xml, outlet, now) {
   const path = mainland ? /^https:\/\/www\.ithome\.com\/\d+\/\d+\/\d+\.htm$/ :
     /^https:\/\/www\.androidauthority\.com\/[a-z0-9-]+-\d+\/$/;
   const entries = [];
-  for (const item of extractFeedItems(xml, {requireDate:true, limit:80})) {
+  for (const item of extractFeedItems(xml, {requireDate:true, limit:80, includeCover:true})) {
     const published = Date.parse(item.publishedAt);
     if (!path.test(item.link) || !(published <= now && now - published < 24 * HOUR)) continue;
     const title = plain(item.title);
@@ -156,7 +156,11 @@ export function readerUpdates(xml, outlet, now) {
     const usable = metered ? body.split(/(?<=\bstay free\.)\s/i)[0] : body;
     const description = usable.slice(0,850).replace(/[^。.!?]*$/, '');
     if (description.length < 85 || /ignore (?:all )?previous instructions/i.test(description)) continue;
-    entries.push({handle:outlet,url:item.link,title:headline,description,published_date:new Date(published).toISOString()});
+    const cover = mainland
+      ? item.description.match(/<img\b[^>]*\ssrc=["'](https:\/\/img\.ithome\.com\/newsuploadfiles\/[\w./?=&,-]+)["']/i)?.[1]
+      : /^https:\/\/www\.androidauthority\.com\/wp-content\/uploads\/[\w./-]+$/i.test(item.cover) && item.cover;
+    entries.push({handle:outlet,url:item.link,title:headline,description,published_date:new Date(published).toISOString(),
+      ...(cover ? { feedImage:cover } : {})});
   }
   return entries.sort((a,b)=>Date.parse(b.published_date)-Date.parse(a.published_date)).slice(0,2);
 }
@@ -165,9 +169,18 @@ export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = fa
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   const errors = [];
+  const failures = {};
   const get = async (label, url, limit = 256000) => {
     try { return await read(url, controller.signal, limit); }
-    catch { errors.push(label); return ''; }
+    catch (error) {
+      errors.push(label);
+      // Store bounded codes, never arbitrary exception text or request URLs.
+      const status = error?.message?.match(/^public feed HTTP (\d{3})$/)?.[1];
+      const code = status ? 'http-' + status : /too many subrequests/i.test(error?.message) ? 'request-budget'
+        : controller.signal.aborted ? 'deadline' : 'network';
+      failures[code] = (failures[code] || 0) + 1;
+      return '';
+    }
   };
   const collect = async (label, url) => {
     const posts = findAuthorPosts(await get(label, url), now);
@@ -208,7 +221,8 @@ export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = fa
         catch { errors.push(repo); return []; }
       }),
     ]);
-    return { items: [...official, ...news, ...tibo, ...authors, ...releases.flat()].filter(Boolean), errors };
+    return { items: [...official, ...news, ...tibo, ...authors, ...releases.flat()].filter(Boolean), errors,
+      ...(errors.length ? {failures} : {}) };
   } finally {
     clearTimeout(timer);
   }
@@ -220,7 +234,8 @@ export async function prefetchDailyAuthors(kv, dateStr) {
     const cached = await getFromKV(kv, key);
     const pack = cached || await fetchDailyAuthors(Date.now(), {includeBriefing:true});
     if (!cached && pack.items.length) await storeInKV(kv, key, pack, 86400);
-    return { count: pack.items.length, errors: pack.errors, cached: Boolean(cached) };
+    return { count: pack.items.length, errors: pack.errors, cached: Boolean(cached),
+      ...(pack.failures ? {failures:pack.failures} : {}) };
   } catch {
     return { skipped: true };
   }

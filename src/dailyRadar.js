@@ -141,7 +141,7 @@ function sourceEntries(xml, feed) {
       description: extractTag(block, ['content', 'summary']),
     })).slice(0, 60);
   }
-  return /<rss\b/i.test(xml) && /<\/rss>/i.test(xml) ? extractFeedItems(xml, { requireDate: true, limit: 60 }) : [];
+  return /<rss\b/i.test(xml) && /<\/rss>/i.test(xml) ? extractFeedItems(xml, { requireDate: true, limit: 60, includeCover: feed.name === 'TechRadar' }) : [];
 }
 
 function fromFeed(xml, feed, keys, now) {
@@ -160,6 +160,8 @@ function fromFeed(xml, feed, keys, now) {
     const content = image && !feed.media ? '<img src="' + image + '">' + description : description;
     return [{ id: key, type: 'news', title, description, source: feed.name, url: item.link,
       published_date: new Date(published).toISOString(), details: { content_html: content,
+        ...(feed.name === 'TechRadar' && /^https:\/\/cdn\.mos\.cms\.futurecdn\.net\/[\w./-]+$/.test(item.cover)
+          ? {feedImage:item.cover} : {}),
         sourceKind: feed.media ? 'radar-media' : 'radar-official' } }];
   });
 }

@@ -16,8 +16,11 @@ export function focusDailyDigestItem(item) {
   const next = /<p\b[^>]*>\s*<strong\b[^>]*>\s*2[、.．]/i.exec(following);
   if (!next) return item;
   const focusedHtml = first[0] + following.slice(0, next.index);
-  return { ...item, title: stripHtml(first[0]).replace(/^1[、.．]\s*/, ''),
-    description: stripHtml(focusedHtml), details: { ...item.details, content_html: focusedHtml } };
+  // The digest's "today" belongs to the publisher, not necessarily our edition.
+  const heading = first[0].replace(/今日(?=提请|宣布|发布|上线|开放)/g, '');
+  const content = heading + focusedHtml.slice(first[0].length);
+  return { ...item, title: stripHtml(heading).replace(/^1[、.．]\s*/, ''),
+    description: stripHtml(content), details: { ...item.details, content_html: content } };
 }
 
 export function dailyItemBody(item) {
@@ -44,9 +47,21 @@ export function isTitleOnlyDailyItem(item) {
 
 export function isUnconfirmedDailyModelRumor(item) {
   const title = titleOf(item);
+  // A forecast can contain a whole sequence of release dates and model names.
+  // Judge the framing before awarding a product launch bonus.
+  if (!isOfficialDailyPublisher(item?.url) && (MAJOR_PRODUCT.test(title) || /模型/.test(title)) &&
+      /(?:预测|脑洞|猜想|畅想|猜一猜|假想).{0,55}(?:更新路线|发布计划|发布时间|下一版|路线图)|(?:更新路线图|发布日程).{0,8}(?:预测|猜测)/i.test(title)) return true;
   return /(?:模型|fable\s*\d|gpt[\s-]?\d|opus\s*\d|sonnet\s*\d|gemini\s*\d)/i.test(title)
     && /泄露|传闻|猜测|据传|疑似|leak|rumou?r|尚未.{0,8}发布|还没有正式|未正式发布/i.test(`${title} ${dailyItemBody(item).slice(0, 300)}`)
     && !isOfficialDailyPublisher(item?.url);
+}
+
+// Evidence of a concrete change: an input, a visible result and a boundary
+// in the same report. Do not reward "watch the demo" or a product name alone.
+export function hasReaderDemo(text) {
+  return /(?:官方演示|演示视频|实测中|操作演示)[^。！？]{0,85}(?:输入|选中|上传|点击|拖入|按下)/.test(text) &&
+    /(?:按钮|窗口|界面|显示|生成了|预览|导出)/.test(text) &&
+    /(?:仍然?需要|仍需|仅支持|只支持|部分功能|暂不支持|不能直接|尚不支持)/.test(text);
 }
 
 export function isOfficialDailyPublisher(value) {
