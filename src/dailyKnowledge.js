@@ -87,9 +87,9 @@ function assembleKnowledge(markdown, entries, validate) {
 
 export const knowledgeKey = day => day + '-daily-knowledge';
 
-// One optional KV read after validation; never wait on an editor or a public site.
-export async function readDailyKnowledge(markdown, kv, day, started, validate) {
-  const skip = reason => ({markdown, selected:null, skipped:[reason]});
+// Start the one bounded internal read before generation. Eligibility is rechecked at insertion.
+export async function loadKnowledgePacket(kv, day, started) {
+  const skip = reason => ({skipped:[reason]});
   if (!kv || !(Date.now() - started < 240000)) return skip('budget');
   let timer;
   try {
@@ -99,12 +99,18 @@ export async function readDailyKnowledge(markdown, kv, day, started, validate) {
     if (!raw || raw.length > 96000) return skip(raw ? 'size' : 'missing');
     const packet = JSON.parse(raw);
     if (packet?.day !== day || !Array.isArray(packet.knowledge) || packet.knowledge.length !== 1) return skip('packet');
-    return await withReviewedKnowledge(markdown, packet.knowledge, day, Date.now(), validate);
+    return packet;
   } catch {
     return skip('unavailable');
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function readDailyKnowledge(markdown, kv, day, started, validate) {
+  const packet = await loadKnowledgePacket(kv, day, started);
+  return packet.skipped ? { markdown, selected:null, skipped:packet.skipped } :
+    withReviewedKnowledge(markdown, packet.knowledge, day, Date.now(), validate);
 }
 
 // Publisher and Worker both verify the original and the reviewed article.

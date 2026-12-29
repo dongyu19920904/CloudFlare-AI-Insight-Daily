@@ -148,7 +148,8 @@ import { shouldAdoptDailyRepair } from '../dailyRepairPolicy.js';
 import { prefetchDailySourceCategories } from '../dailySourcePrefetch.js';
 import { authorCandidates, fetchDailyAuthors } from '../dailyAuthorFeeds.js';
 import { mergeProductNews } from '../dailyProductSignals.js';
-import { readDailyKnowledge } from '../dailyKnowledge.js';
+import { loadKnowledgePacket } from '../dailyKnowledge.js';
+import { finishKnowledge } from '../dailyPractice.js';
 import { withOpenAiNote } from '../dailyOpenAiNote.js';
 import {
     buildStandaloneDailyFunPromptInput,
@@ -439,7 +440,8 @@ async function loadPreviousTopItems(env, dateStr, lookbackDays = 1) {
             if (candidateDate === previousDate) {
                 firstPreviousTopItems = topItems;
             }
-            allReplayItems.push(...allItems.map(item => ({ ...item, editionDate: candidateDate })));
+            const practice = previousMarkdown.match(/^##[ \t]+[^\n]*知识干货[^\n]*\s+###[ \t]+([^\r\n]+)/m)?.[1]?.trim();
+            allReplayItems.push(...allItems.map(item => ({ ...item, editionDate: candidateDate, ...(practice ? { practice } : {}) })));
         } catch (error) {
             console.warn(`[Scheduled] Failed to load previous daily ${candidateDate}, skipping replay filter for this date: ${error.message}`);
         }
@@ -3073,6 +3075,8 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         selectedItems: selectedContentItems.length,
         funCandidates: Array.isArray(dailyFunContentItems) ? dailyFunContentItems.length : 0,
     });
+    // Internal KV, not an image request. Overlap the bounded read with the draft.
+    const knowledge = dateStr === getISODate() ? loadKnowledgePacket(env.DATA_KV, dateStr, dailyStartedAt) : null;
     let evidenceItems = [selectedContentItems, dailyFunContentItems, standaloneFunStories];
     let { outputOfCall3, dailySummaryMarkdownContent, validation: generatedValidation } = await generateDailyMarkdown(
         env,
@@ -3238,9 +3242,10 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
         dailySummaryMarkdownContent = scoped;
     }
-    if (debugInfo.dailyMediaBudget > debugInfo.dailySourceMediaRequests && dateStr === getISODate()) {
-        const result = await readDailyKnowledge(dailySummaryMarkdownContent, env.DATA_KV, dateStr, dailyStartedAt, checkFinal);
-        debugInfo.dailyKnowledge = { selected: result.selected, skipped: result.skipped };
+    if (knowledge && dateStr === getISODate()) {
+        const result = await finishKnowledge(dailySummaryMarkdownContent, await knowledge, dateStr,
+            allUnifiedData?.news || [], replayItems, checkFinal);
+        debugInfo.dailyKnowledge = { selected: result.selected, kind: result.kind, skipped: result.skipped };
         dailySummaryMarkdownContent = result.markdown;
     }
     if (dryRun) {
