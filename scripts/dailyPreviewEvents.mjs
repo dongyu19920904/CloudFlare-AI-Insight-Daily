@@ -1,5 +1,5 @@
 import { getDailyPromptItemEventKey } from '../src/dailyGenerationPromptInput.js';
-import { extractDailyMarkdownLinks, extractNumberedDailyItems } from '../src/dailyMarkdownItems.js';
+import { dailyInlineLinkRanges, extractDailyMarkdownLinks, extractNumberedDailyItems } from '../src/dailyMarkdownItems.js';
 import { normalizeReplayUrl, isSameDailyPromptEventTitle } from '../src/dailyPromptSelection.js';
 
 // Compare the model's actual news sections, not just the pre-generation allocation.
@@ -30,11 +30,20 @@ export function reviewPreviewEvents(markdown, prompts) {
     duplicates: [...hits].filter(([, titles]) => titles.length > 1).map(([key, titles]) => ({key, titles})) };
 }
 
+// Editorial comparison only. A new headline or mirror URL is not new evidence.
+function narrative(body) {
+  for (const link of dailyInlineLinkRanges(body).reverse()) {
+    body = body.slice(0,link.start) + (link.image ? '' : link.title) + body.slice(link.end);
+  }
+  const prose = body.replace(/<[^>]+>/g,'').replace(/[\s*_]+/gu,'');
+  return prose.length>=45 ? prose : '';
+}
 // Evidence for a redesign review only. Never gate the scheduled daily.
 export function reviewDailyRevision({baseline, markdown, prompt, cutoff, edited = false}) {
   const prior = String(baseline || '').split(/^##[ \t]+[^\n]*(?:相关问题|FAQ)/mi)[0];
   const oldLinks = new Set(extractDailyMarkdownLinks(prior).map(l => normalizeReplayUrl(l.url)));
   const oldTop = extractNumberedDailyItems(prior);
+  const priorBodies = new Set(oldTop.map(o=>narrative(o.body)).filter(Boolean));
   const oldStories = prior.split(/^###[ \t]+/m).slice(1).map(block => {
     const title = block.split('\n')[0].replace(/^\d+\.\s*/, '');
     return {title, key:getDailyPromptItemEventKey('Title: '+title+'\n'+block.split(/^##\s/m)[0])};
@@ -55,15 +64,18 @@ export function reviewDailyRevision({baseline, markdown, prompt, cutoff, edited 
   const items = extractNumberedDailyItems(markdown).map(row => {
     const link = row.bodyLinks.map(l => normalizeReplayUrl(l.url)).find(key=>candidates.has(key));
     const source = candidates.get(link);
-    const possibleRepeat = oldStories.some(o => (source?.key && o.key === source.key) || isSameDailyPromptEventTitle(row.title,o.title));
+    const bodyReplay = priorBodies.has(narrative(row.body));
+    const priorCitation = row.bodyLinks.some(l=>oldLinks.has(normalizeReplayUrl(l.url)));
+    const possibleRepeat = bodyReplay || oldStories.some(o => (source?.key && o.key === source.key) || isSameDailyPromptEventTitle(row.title,o.title));
     const hours = (cutoff - source?.time) / 3600000;
     return {number:row.number, title:row.title, link, slot:source?.slot, replacement:source?.replacement, reused:oldLinks.has(link),
-      possibleRepeat, hours:Number.isFinite(hours) && hours>=0 ? hours : null};
+      possibleRepeat, bodyReplay, priorCitation, hours:Number.isFinite(hours) && hours>=0 ? hours : null};
   });
   const matched = new Set(items.map(i => i.link).filter(Boolean));
   const missedLeads = [...candidates].filter(([url,row])=>row.slot<=3 && !matched.has(url)).map(([url])=>url);
   const unresolved = [];
   if (edited) unresolved.push('edited-not-automatic');
+  if (items.some(i=>i.bodyReplay && !i.reused)) unresolved.push('same-body-needs-new-evidence');
   if (oldTop.length!==10) unresolved.push('missing-comparable-baseline');
   if (items.length!==10 || matched.size!==10 || items.some((i,n)=>i.number!==n+1)) unresolved.push('unverified-top');
   if (items.some(i=>i.hours===null)) unresolved.push('unknown-source-time');
