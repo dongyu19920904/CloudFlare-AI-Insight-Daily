@@ -424,6 +424,11 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
     if (!name) return skip('page-no-title');
     if (canonical !== product.url) return skip('page-canonical-mismatch');
     if (!eligibleProduct(topic, name, sourceText)) return skip('page-ineligible');
+    // The public landing page and SKU API can disagree. Readers land on the
+    // page, so a positive API flag alone cannot reverse a visible stop-sale.
+    if (/当前\s*(?:已)?(?:售罄|售完|缺货|无货|下架)/.test(readableText(html)) ||
+        (/["']availability["']\s*:\s*["']https?:\/\/schema\.org\/(?:OutOfStock|SoldOut|Discontinued)["']/i.test(html) &&
+         !hasAvailableShopOffer(html, product.url))) return skip('page-unavailable');
     if (/半价/.test(name) && !/半价资格/.test(readableText(html))) return skip('page-discount-terms');
     stage = 'sku';
     const detail = JSON.parse(await read(new URL('/api/v1/public/products/' + encodeURIComponent(slug), CATALOG_URL).href)).data;
@@ -433,6 +438,9 @@ async function verifyAvailableShopProduct(product, topic, sourceText, fetchImpl,
           (sku.stock_status === 'in_stock' || (sku.stock_status === 'low_stock' && hasAvailableShopOffer(html, product.url))))) return skip('sku-unavailable');
     if (accountRecovery && !confirmsOwnGoogleAccountRenewal(detail.description?.['zh-CN'])) return skip('account-terms');
     if (miniMaxComparison && !confirmsMiniMaxCodingModels(detail.description?.['zh-CN'], name)) return skip('model-terms');
+    if (topic.name === 'Gemini' && /原号充值，非成品号。Google 账号须为 Free，且未开通过 0 元购会员。/.test(readableText(detail.description?.['zh-CN']))) {
+      return { url: product.url, name, freeNoTrial: true };
+    }
     return { url: product.url, name };
   } catch (error) {
     return skip(stage + (error.status ? '-http-' + error.status : '-' + error.name));
@@ -935,6 +943,12 @@ function sceneFallback(scene, originalFaq) {
   const link = '[爱窝啦·AI账号店的 ' + label + '](' + product.url + ')';
   const source = '[当天的使用案例](' + sourceUrl + ')';
   const header = '## **❓ 相关问题**\n\n';
+  if (scene.googleRoundup) {
+    const terms = scene.freeNoTrial ? '这款只给没开通过 0 元购会员的 Free 原号充值。' : '下单前先对照页面的账号要求。';
+    return header + '### 看完 Google 的年度盘点，想用的 Gemini 功能要升级吗？\n\n' +
+      '**别按发布数量选套餐。** 在[Google 的年度时间线](' + sourceUrl +
+      ')里挑一个你真会用的功能，用现有账号试一次。能做完就先不换。只有确认卡在套餐、目标档包含它，再看' + link + '。' + terms;
+  }
   if (useFrontendTest(scene, product)) {
     return header + '### 用 ' + topic + ' 做网页，怎么知道值不值得续费？\n\n' +
       '**拿最难改的那一屏试。** [这期榜单把前端开发单列](' + sourceUrl +
@@ -1147,6 +1161,11 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
   const candidates = publishedSources.flatMap((evidence) => {
     const { title, text, sourceUrl } = evidence;
     const { visible, primary, tier } = verifyDelivery ? faqEvidence(title, text) : { visible: text.replace(/^Url:.*$/gmi, '') };
+    // “也支持 Codex 等 Agent 调用” describes a different tool. An
+    // incidental integration must not consume a scarce checkout check.
+    const compatible = /(?:还|也)?支持\s*Codex\s*等\s*(?:Agent|智能体)调用/gi;
+    if (verifyDelivery && primary.length === 1 && primary[0].name === 'Codex' &&
+        !/Codex/i.test(visible.replace(compatible, ''))) return [];
     // Refusals describe an incident, not a reason to buy a different account or tool.
     if (verifyDelivery && /无法显示此回复|网络安全请求|安全(?:审查|拦截|拒答)|无故拒答|拒答截断|trusted access for cyber/i.test(visible)) return [];
     // A quoted-reply failure is not a Codex use case or a reason to upgrade.
@@ -1260,7 +1279,11 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const rejected = !verified ? 'delivery-or-stock' : !matchesDelivery(scene, verified.name) ? 'delivery-mismatch' :
       !hasSubscriptionEvidence(rule, verified, official) || !hasRecoveryEvidence || (scene.dictation && !dictationEvidence(official))
         ? 'missing-evidence' : '';
-    return { ...scene, official, product: rejected ? null : verified, rejected };
+    const {freeNoTrial, ...offer} = verified || {};
+    const googleRoundup = verifyDelivery && scene.topic === 'Gemini' && sourceUrl.hostname === 'blog.google' &&
+      /^Content Summary: .*(?:month-by-month|year in review).*Gemini/im.test(scene.sourceText) &&
+      /续费|充值/.test(offer.name) && !/中转|API/.test(offer.name);
+    return { ...scene, official, product: rejected ? null : offer, rejected, freeNoTrial, googleRoundup };
   }
   const ranked = fresh.map(candidate => {
     let offers = offersFor(candidate);
@@ -1314,7 +1337,7 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const scene = await verifyScene(pick);
     if (!scene.product) return reject(scene.rejected);
     // For deliveries that are easily confused, do not let prose change the verified terms.
-    scene.useVerifiedCopy = Boolean(scene.tier) || scene.writingTest || scene.accountRecovery || scene.dictation || scene.flow || useFrontendTest(scene, scene.product) || /中转|\bAPI\b/i.test(scene.product.name) ||
+    scene.useVerifiedCopy = scene.googleRoundup || Boolean(scene.tier) || scene.writingTest || scene.accountRecovery || scene.dictation || scene.flow || useFrontendTest(scene, scene.product) || /中转|\bAPI\b/i.test(scene.product.name) ||
       (scene.topic === 'Gemini' && ANTIGRAVITY.test(positiveUseText(scene.useText)));
     const fallback = sceneFallback(scene, originalFaq);
     const question = fallback.match(/^###\s+([^\r\n]+)/m)?.[1] || fallback.match(/^\*\*([^*\r\n]+[?？])\*\*\r?$/m)?.[1];

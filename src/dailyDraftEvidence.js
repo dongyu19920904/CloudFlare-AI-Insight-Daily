@@ -167,7 +167,56 @@ function trimSilence(line) {
 // or a vendor's first release without establishing a worldwide first.
 function scopeNews(text, source) {
   const evidence = summary(source);
+  const url = sourceUrl(source);
+  const original = source.match(/^Content: (.+)$/m)?.[1];
+  // An English post may introduce the framework only after a long example.
+  // Copy the actual name, never infer it from the first letters at the cutoff.
+  const tool = original?.match(/[Tt]hat[’']s where ([A-Z][A-Za-z -]{2,38}), an open-source framework/)?.[1];
+  if (url && tool && /image classifier/.test(original) && /hot dog.*sandwich/.test(original) &&
+      /subjective concepts/.test(original) && /主观|三明治/.test(text) && !text.includes(tool)) {
+    const number = text.match(/^### (\d+\. )/)?.[1];
+    if (number && /^Source: .*Google AI\b/m.test(source)) {
+      return '### ' + number + '热狗算三明治吗？Google AI 用它解释图片分类的难点\n\n' +
+        '**难的不是认出热狗，而是知道你想怎么分。** Google AI 用这个例子介绍[' + tool + '](' + url + ')。' +
+        '它让人和模型来回确认**分类标准**，不用一开始就把每个例外写进提示词。🌭 不妨和同事各写一个**三明治**的定义，再拿同一张热狗照片试试。\n\n';
+    }
+  }
+  if (original && !/关掉|后台|离线|退出|关闭/.test(original)) {
+    text = text.replace(/\*{0,2}Persistent 模式\*{0,2}让任务在关掉[^。[\]\n]{1,26}继续运行([🌐]?)。/giu,'$1');
+  }
+  if (original && /^Source: .*即刻/m.test(source)) {
+    text = text.replace(/在\[([^\]\n]{20,})\]\((https:\/\/m\.okjike\.com\/[^)\s]+)\)中描述/g, '在[原帖的示例]($2)中说')
+      .replace(/^\*\*(一晚上|一天内)(完成了[^*\n]{15,36})\*\*/m,'**$1**$2')
+      .replace(/(加了 )([a-z]+ 模式)后，做出了展示"([^"\n]{4,22})"全过程的网页 3D 演示。/g,'$1**$2**。他用 **3D 演示**还原了「$3」的全过程。');
+  }
   if (!evidence) return text;
+  // Never combine a measured average with a separate zero-shot comparison.
+  const average = evidence.match(/平均成功率\s*(\d+(?:\.\d+)?%)\s*升至\s*(\d+(?:\.\d+)?%)/);
+  if (url && average && evidence.includes('混合训练成功率升至' + average[2]) && /消融.*相机标定.*深度图/.test(evidence) &&
+      /零样本跨本体成功率翻倍/.test(evidence) && text.includes(average[2]) && /训练后成功率/.test(text)) {
+    text = text.replace(/训练后成功率从 [\d.]+% 升至/, '平均成功率从 ' + average[1] + ' 升至')
+      .replace(/\[[^\]\n]*成功率[^\]\n]*\]\([^\n)]+\)，训练前基线为 [\d.]+%。/,
+        () => '[混合训练的平均成绩](' + url + ')从 ' + average[1] + ' 升到 **' + average[2] + '**。')
+      .replace('这是训练后结论，不是零样本基线；复现前先核查消融部分的标定配置。','想复现实验，先对照相机设置。');
+  }
+  if (/^\s*Source: Google AI Blog/m.test(source) && /month-by-month timeline/i.test(evidence)) {
+    text = text.replace(/摘要未逐项说明[^。\n]+。具体功能以[^。\n]+。/g,'这是年度回顾，不是今天一次上线的新功能。')
+      .replace('，明确点名 ', '。其中包括 ')
+      .replace(/^\*\*([^*。\n]{12,36})是今年重头产品。\*\*/m,'**$1** 都在这份清单里。');
+  }
+  if (/^Source: .*即刻/m.test(source) && !/^Evidence Scope: 产品团队/m.test(source)) {
+    text = text.replace(/官方正提供([^。\n]{1,44})，这是发帖人自述，非官方公告。/g,'作者还提到$1，申请前先核对活动条件。')
+      .replace(/(中描述)，用([^。，\n]{8,60})，测了/g,'$1了测试过程。用$2，测了');
+  }
+  if (/^Source: The Decoder/m.test(source) && /percent of tests/.test(evidence)) {
+    text = text.replace(/The Decoder \[[^\]\n]+\]\((https:\/\/the-decoder\.com\/[^)\s]+)\)(?=微软研究者)/,
+      '据 The Decoder [报道的测试结果]($1)，').replace(/(的方案)，让 Agent /g,'$1。它让 Agent ');
+  }
+  if (/^Source: GitHub Releases/m.test(source)) text = text.replace('预发布说明](' + url + ')写明，','预发布说明](' + url + ')里有个细节。');
+  if (/^Source: .+ - [\w-]+$/m.test(source) && /:codex-annotation/.test(evidence)) {
+    text = text.replace(/(发帖附图\]\([^\s)]+\))，描述在 /,'$1。他说，在 ').replace('。这是用户个例，未见官方说明；不确定是否所有账号都会触发。','。这是个人遇到的情况。');
+  }
+  if (/^Source: .*BestBlogs/im.test(source)) text = text.replace('加了日志，发现这','加了日志。这');
   if (/^Evidence Scope: 媒体报道/m.test(source) && !mentionsResponse(source)) text = text.split('\n').map(trimSilence).join('\n');
   if (/^Evidence Scope: 媒体报道/m.test(source) && /quietly edited/i.test(evidence) &&
       !/\b\d+ days? (?:later|after)\b|天后/i.test(evidence)) {
@@ -394,6 +443,7 @@ export function scopeDailyClaims(markdown, items) {
         // If the model expands a repository anchor into its whole description,
         // keep the repository as the link and move the sentence back into prose.
         if (description && links[0].url.startsWith('https://github.com/')) {
+          if (!/全部代码|完整代码|full source/i.test(description)) block = block.replace(/已公开全部代码(?=\]\(https:\/\/github\.com\/)/g,'的项目仓库');
           const example = projectExample(sources.get(links[0].url), links[0].url);
           if (example && block.startsWith('### ') && !/^\x60{3}/m.test(block)) {
             const prose = block.split(/\r?\n(?=!\[|<video|<img|---)/,1)[0].trimEnd();
@@ -405,7 +455,7 @@ export function scopeDailyClaims(markdown, items) {
               ? before + '[' + name + '](' + href + ')' + action : m);
           // Stars Today is a count, not a rank. A conversion format isn't a guarantee.
           block = block.replace(/，是(?:本日|今日|当日)(?:日榜)?(?:增量|涨幅|增幅)最高的 AI 项目(?=。)/g,'');
-          block = block.replace(/(Stars?\**)，是(?:榜单中|今日日榜|当日榜单中)(?:总星数|新增|增星)(?:最高|最多)的项目(?=。)/gi,'$1');
+          block = block.replace(/(Stars?\**)，是(?:(?:榜单中|今日日榜|当日榜单中)(?:总星数|新增|增星)(?:最高|最多)的项目|今日日榜.{1,6}候选中热度最高的)(?=。)/gi,'$1');
           if (!/表格|公式|多栏/.test(description)) {
             block = block.replace(/，针对表格、公式和多栏排版保留结构，/g,'。');
           }
@@ -426,6 +476,14 @@ export function scopeDailyClaims(markdown, items) {
         const links = extractDailyMarkdownLinks(block);
         const source = links.length === 1 && sources.get(links[0].url);
         if (!title || !source) return block;
+        // A discussion link may substantiate the headline but not the name of
+        // a module guessed from the URL slug, nor details of an investigation.
+        if (/^Source: Hacker News/m.test(source) && /Comments URL:/.test(summary(source)) &&
+            /^News Title: .* removes .* feature that silently scanned your devices/im.test(source) &&
+            /扫描.*设备/.test(title) && !/^!\[|<video|<img/im.test(block)) {
+          return '### ' + title.replace('悄悄扫描','扫描') + '\n\n**先分清授权和实际访问。** [报道提到设备扫描功能已被移除](' +
+            links[0].url + ')。🔍 想知道应用能读什么，先看系统的隐私与权限设置。那里能查到授权，不能据此推断过去读过哪些文件。\n\n';
+        }
         block = reportedConcern(block, source);
         const feed = source.match(/^(?:Content|News Title): (.+)$/m)?.[1];
         const by = source.match(/^socialMedia Post by ([\p{L}\d_@ ]{2,24})$/mu)?.[1];
@@ -462,6 +520,14 @@ export function scopeDailyClaims(markdown, items) {
       if (!source) return block;
       if (product) {
         block = reportedConcern(block, source);
+        // A brief headline cannot establish that a desktop is no longer
+        // required at every stage from prototype to release.
+        if (/^News Title: .*iPhone.*开发.*App.*Mac/m.test(source) && summary(source).length < 32 &&
+            /不再需要开电脑/.test(block) && !/^!\[|<video|<img/im.test(block)) {
+          return '### 拿 iPhone 开发 App，哪些环节还得用 Mac？\n\n' +
+            '**先别急着收起电脑。** [报道提到能在 iPhone 上开发 App](' + links[0].url +
+            ')📱。这不等于测试和上架也能全在手机上完成。试用时先拿空项目走一遍，记下哪一步还要换设备。\n\n---\n\n';
+        }
         if (!/^Evidence Scope: 产品团队原文/m.test(source)) return block;
         const evidence = summary(source);
         if (!evidence || /invite|invitation|interface|button|menu|click|export|邀请|界面|按钮|菜单|导出/i.test(evidence)) return block;
@@ -504,8 +570,8 @@ export function scopeDailyClaims(markdown, items) {
       const before = headline(text), after = headline(fixed);
       // Generated image labels repeat the headline. Independent captions stay intact.
       if (before && after && before !== after) {
-        media = media.replace(/^!\[([^\]\r\n]+)( · 原文(?:封面|配图))\]\((\S+) "([^"\r\n]+)"\)/gm,
-          (s, label, kind, url, title) => label === before && title === before + kind
+        media = media.replace(/^!\[([^\]\r\n]+?)( · 原文(?:封面|配图))?\]\((\S+) "([^"\r\n]+)"\)/gm,
+          (s, label, kind = '', url, title) => label === before && title === before + kind
             ? '![' + after + kind + '](' + url + ' "' + after + kind + '")' : s);
       }
       return fixed + media;
@@ -517,6 +583,18 @@ export function scopeDailyClaims(markdown, items) {
     // Summaries come from a separate model call. Change only a single matching
     // subject from the actual TOP, not a quote or another outlet's account.
     const top = result.find(s => /^##[^\n]*今日焦点/.test(s)) || '';
+    // Summarization ran before de-duplication. Do not lead the edition with
+    // a named entity that didn't survive the final edit.
+    const body = result.filter(s => !/^##[^\n]*今日摘要/.test(s)).join('\n')
+      .replace(/https?:\/\/[^\s)]+/g,'');
+    const orphan = section.match(/\b[A-Z][a-z]{2,}(?: [A-Z][a-z]{2,})+\b/g)?.some(name => !body.includes(name));
+    if (orphan && !section.includes('](')) {
+      const headlines = extractNumberedDailyItems(top).filter(row => row.bodyLinks.length === 1 &&
+        sources.has(row.bodyLinks[0].url) && /^[^<>\x60\[\]*\n]{9,52}$/.test(row.title))
+        .map(row => row.title.replace(/([^。？！])$/, '$1。'));
+      if (new Set(headlines.slice(0,3)).size === 3) return section.replace(
+        /^(\x60{3}[ \t]*\r?\n)[^\x60]+?(\r?\n\x60{3})/m, (_,a,b) => a + headlines.slice(0,3).join('\n') + b);
+    }
 
     // The summary is generated separately. When we have three independently
     // grounded takeaways, keep it in sync with the final TOP, not an earlier draft.

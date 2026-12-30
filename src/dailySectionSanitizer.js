@@ -148,6 +148,9 @@ export function normalizeDailyTopEvidenceLinkLabels(markdown) {
     const factLabel = String(item.title || "").replace(/\s+/g, " ").trim();
     if (!factLabel || !item.block.includes(originalLink)) continue;
     const cleanLabel = String(sourceLink.title || "").replace(/\*\*/g, "").trim();
+    // A versioned changelog is already specific. Substituting a full
+    // headline between the version number and “写明” breaks the sentence.
+    if (/^(?:v?\d+\.\d+[\w.-]*\s*更新帖|(?:预发布版?|候选版)说明)$/i.test(cleanLabel)) continue;
     // "的 [候选版更新说明] 写明…" cannot take a whole question as its object.
     if (/[？?]/.test(factLabel) && /^(?:预发布版|候选版|测试版|稳定版|正式版)(?:更新|发布)说明$/.test(cleanLabel)) continue;
     // Keep context outside an overlong link. A second headline after “可以”
@@ -363,8 +366,9 @@ export function normalizeDailyOutputPresentation(markdown) {
       normalizeDailyTopEvidenceLinkLabels(normalizeDailyChinesePunctuation(
         normalizeIncompleteDailyLinkGrammar(normalizeMisleadingDailySourceLabels(
           removeVolatileDailyImages(markdown).replace(
-            /https?:\/\/[^\s<>()]+/g,
-            (url) => url.replace(/\*\*|`/g, "")
+            /https?:\/\/[^\s<>()，。！？；]+/g,
+            (url, index, text) => text[index - 1] === "\x60" && url.endsWith("\x60")
+              ? url : url.replace(/\*\*|\x60/g, "")
           )
         ))
       ))
@@ -549,6 +553,8 @@ export function sanitizeDuplicateDailySections(markdown) {
             // Shared brands or tooling words do not prove that two demonstrations are one event.
             if (story.isTransaction && link.isTransaction &&
                 sharesDistinctiveDailyEntities(story.entityNames, link.entityNames)) return true;
+            // "报道" and "原帖" describe a link, not the underlying story.
+            if (/^(?:报道|推文|原帖|来源|原文|详情|链接|官方公告|官方说明|官方文档)$/.test(link.title)) return false;
             return isRepeatedSectionStory(story.title, link.title);
           })
         );

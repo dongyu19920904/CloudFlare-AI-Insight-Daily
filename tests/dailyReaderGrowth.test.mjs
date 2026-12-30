@@ -5,6 +5,8 @@ import {reviewDailyRevision} from '../scripts/dailyPreviewEvents.mjs';
 import {scopeDailyClaims} from '../src/dailyDraftEvidence.js';
 import {loadDailyFaqSceneContext} from '../src/dailyShopFaq.js';
 import {readerAngle} from '../src/dailyGenerationPromptInput.js';
+import {buildDailyPromptSelection} from '../src/dailyPromptSelection.js';
+import {sanitizeDuplicateDailySections,normalizeDailyOutputPresentation} from '../src/dailySectionSanitizer.js';
 
 const day='2026-12-30', now=Date.parse(day+'T09:00:00+08:00');
 const url='https://example.org/benchmark';
@@ -111,4 +113,72 @@ test('changed action on same tool is not a verbatim replay; old citations are se
  assert.equal(v.status,'editorial-review-required');
  assert.equal(review(changed+'[上次说明]('+url+')').items[0].priorCitation,true);
  assert.equal(v.items[0].priorCitation,false);
+});
+
+const blog='https://blog.google/ai/roundup/';
+const noon='Published: 2026-12-29T15:00:00.000Z\n';
+const baseOffer='https://www.aivora.cn/products/';
+async function runOffers(states,history=[]) {
+ const pages=states.map((state,index)=>({url:baseOffer+'plan-'+index,name:'Gemini '+['Plus','Pro','Ultra'][index]+' 充值',state}));
+ const input='News Title: Recap\nSource: Google AI Blog\n'+noon+'Url: '+blog+'\nContent Summary: A month-by-month timeline covering Gemini updates.';
+ const item=article('Gemini 功能回顾').replace(url,blog).replace('原有问答','### Gemini 用什么账号？\n\n[回顾]('+blog+')');
+ const fetchImpl=async path=>{
+   const page=pages.find(x=>x.url===path);
+   if(page)return new Response('<link rel="canonical" href="'+path+'"><h1>'+page.name+'</h1><p>'+page.state+'</p>');
+   const sku=pages.find(x=>String(path).endsWith('/'+x.url.split('/').at(-1)));
+   if(!sku)return new Response('',{status:404});
+   return Response.json({data:{slug:sku.url.split('/').at(-1),title:{'zh-CN':sku.name},is_sold_out:false,
+    description:{'zh-CN':'原号充值，非成品号。Google 账号须为 Free，且未开通过 0 元购会员。'},
+    skus:[{is_active:true,is_sold_out:false,stock_status:'in_stock'}]}});
+ };
+ const ctx={catalogUrl:'https://www.aivora.cn/products',topics:['Gemini'],productUrls:pages.map(p=>p.url),products:pages,recentFaqs:history};
+ return loadDailyFaqSceneContext(item,[input],ctx,{verifyDelivery:true,fetchImpl});
+}
+test('a positive SKU cannot override visible sold-out or structured negative stock; try the next eligible offer',async()=>{
+ const bad='<script type="application/ld+json">{"availability":"https://schema.org/OutOfStock"}</script>';
+ const scene=await runOffers(['当前售罄。',bad,'当前可售。']);
+ assert.equal(scene.scene?.product.url,baseOffer+'plan-2');
+ assert.equal(scene.delivery.selection.offerIssues['page-unavailable'],2);
+ assert.equal(scene.delivery.checkedOffers,3);
+ assert.match(scene.delivery.fallback,/Free 原号/);
+ assert.equal(scene.scene.useVerifiedCopy,true);
+ const rejected=await runOffers(['当前售罄。',bad,'当前可售。'],[{productUrls:[baseOffer+'plan-2']}]);
+ assert.ok(!rejected.scene?.product);
+ assert.ok(!(await runOffers(['当前缺货。'])).scene?.product);
+ assert.equal((await runOffers(['当前可售。'])).scene?.product.url,baseOffer+'plan-0');
+});
+test('incidentally callable by an agent is not a purchase use case',async()=>{
+ const title='涂鸦工具支持Codex等Agent调用';
+ const result=await loadDailyFaqSceneContext(article(title),['News Title: '+title+'\nUrl: '+url+'\nContent Summary: '+title],
+  {catalogUrl:'https://www.aivora.cn/products',topics:['Codex'],products:[],recentFaqs:[]},{verifyDelivery:true});
+ assert.equal(result.delivery.selection.matchedSources,0);
+});
+test('the same generic label is not the same story; the same URL still is',()=>{
+ const main='## **🔥 今日焦点 TOP 10**\n\n### 1. 研究团队对比分工方式\n\n[报道]('+url+')\n\n';
+ const extra='## **行业变化与个人影响**\n\n### 设备权限变化\n\n[报道]('+blog+')';
+ assert.match(sanitizeDuplicateDailySections(main+extra),/设备权限变化/);
+ assert.doesNotMatch(sanitizeDuplicateDailySections(main+extra.replace(blog,url)),/设备权限变化/);
+ assert.match(normalizeDailyOutputPresentation('看 \x60https://example.org/demo/\x60，试试看。'),/\/demo\/\x60，/);
+});
+test('the actual English post carries its framework name past character 500; a corrected title also fixes a copied caption',()=>{
+ const post='https://x.com/GoogleAI/status/2137940655716356180';
+ const content='How to train subjective concepts? Is a hot dog a sandwich? '+('Consider more cases. '.repeat(24))+
+   'That’s where Agile Deliberation, an open-source framework from @GoogleResearch, comes in. The AI system is an image classifier.';
+ const selected=buildDailyPromptSelection({news:[{type:'news',url:post,source:'Twitter @Google AI - Google AI',authors:'Google AI',
+  published_date:row.published_date,title:'How can you train a model?',description:content,details:{content_html:content}}],project:[],paper:[],socialMedia:[]},{},{dateStr:day});
+ const item=selected.selectedContentItems.find(t=>t.includes(post));
+ assert.match(item||'',/Agile Deliberation/);
+ const title='Google 用 Agile Modeling 训练主观偏好概念';
+ const image='https://example.org/fig.jpg';
+ const draft='## 今日焦点 TOP 10\n\n### 1. '+title+'\n\n[原帖]('+post+')\n\n!['+title+']('+image+' "'+title+'")\n\n![独立图注]('+image+' "独立图注")';
+ const out=scopeDailyClaims(draft,[item]);
+ assert.match(out,/Agile Deliberation/);assert.doesNotMatch(out,/Agile Modeling/);
+ assert.match(out,/独立图注/);assert.equal(scopeDailyClaims(draft,[]),draft);
+});
+test('a deleted subject cannot remain in the summary; missing evidence never manufactures a replacement',()=>{
+ const head='## 今日摘要\n\n\x60\x60\x60\nA Removed Product 发布了。\n第二句。\n第三句。\n\x60\x60\x60\n\n';
+ const draft=head+'## 今日焦点 TOP 10\n\n'+[1,2,3].map(i=>'### '+i+'. 工具第 '+i+' 款推出新功能\n\n[更新]('+url+i+')\n\n').join('');
+ const items=[1,2,3].map(i=>'News Title: 工具第 '+i+' 款推出新功能\nUrl: '+url+i);
+ assert.doesNotMatch(scopeDailyClaims(draft,items),/Removed Product/);
+ assert.match(scopeDailyClaims(draft,items.slice(0,2)),/Removed Product/);
 });

@@ -676,7 +676,8 @@ function buildDailyPromptCandidate(item) {
       (item.title || '').trim().length < 10 &&
       stripHtml(factualContentHtml.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, '')).trim().length < 10) return null;
   const plainTextContent = truncatePromptText(articleEvidence?.excerpt || stripHtml(factualContentHtml) || item.description,
-    articleEvidence?.excerpt ? 1600 : item.details?.radarScore || change ? 900 : 500);
+    articleEvidence?.excerpt ? 1600 : item.details?.radarScore || change ? 900 :
+      sourceType === 'socialMedia' && /[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(item.title || '') ? 1000 : 500);
   let itemText = "";
 
   switch (sourceType) {
