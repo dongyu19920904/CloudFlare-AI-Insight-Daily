@@ -1149,6 +1149,8 @@ export async function loadDailyFaqSceneContext(markdown, selectedItems, context 
     const { visible, primary, tier } = verifyDelivery ? faqEvidence(title, text) : { visible: text.replace(/^Url:.*$/gmi, '') };
     // Refusals describe an incident, not a reason to buy a different account or tool.
     if (verifyDelivery && /无法显示此回复|网络安全请求|安全(?:审查|拦截|拒答)|无故拒答|拒答截断|trusted access for cyber/i.test(visible)) return [];
+    // A quoted-reply failure is not a Codex use case or a reason to upgrade.
+    if (verifyDelivery && /:codex-annotation\b|引用(?:回复|回答|提问|片段).{0,24}(?:报错|失败|卡住|截断|不回复)/i.test(visible)) return [];
     if (verifyDelivery && !tier && !/泄露|传闻|rumou?r|leaked/i.test(title) &&
         writingComparison(title + ' ' + (text.match(/^Content(?: Summary)?: (.+)$/m)?.[1] || '')) &&
         context.topics.includes('ChatGPT')) {

@@ -405,6 +405,7 @@ export function scopeDailyClaims(markdown, items) {
               ? before + '[' + name + '](' + href + ')' + action : m);
           // Stars Today is a count, not a rank. A conversion format isn't a guarantee.
           block = block.replace(/，是(?:本日|今日|当日)(?:日榜)?(?:增量|涨幅|增幅)最高的 AI 项目(?=。)/g,'');
+          block = block.replace(/(Stars?\**)，是(?:榜单中|今日日榜|当日榜单中)(?:总星数|新增|增星)(?:最高|最多)的项目(?=。)/gi,'$1');
           if (!/表格|公式|多栏/.test(description)) {
             block = block.replace(/，针对表格、公式和多栏排版保留结构，/g,'。');
           }

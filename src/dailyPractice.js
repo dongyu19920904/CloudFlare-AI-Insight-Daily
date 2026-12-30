@@ -62,12 +62,32 @@ const labs = [
   },
   {
     when:/语音合成|文字转语音|字幕|配音|听写|播客|转写|TTS\b/i,
+    collection:/音频模型/,
     title:'听写稿一字不差，怎么还是订错了票？',
     try:'整理录音最怕一句话里有两次改口。',
     prompt:'把这段口述整理成最终行程，只输出已确认和待确认两栏：周五两个人去上海，不对，周六，老陈可能也来，等他明早回话。',
     answer:'确定的是周六、上海、两个人。老陈的名额待定，不能直接按三个人订票。',
     change:'删掉「不对，周六」重做。出发日应变回周五。先用文字做对照，再试自己的录音，就能分辨是听错还是整理错。',
     label:'从语音到文字有哪些环节',
+  },
+  {
+    when:/(?:中止|中断|停止).{0,24}(?:分支|分叉)|对话分支/,
+    headline:/\bHarness\b|对话分支|分叉/i,
+    title:'改到第三版，怎么试另一个方向又不丢掉原稿？',
+    try:'把改稿当作岔路，不要在已经改乱的版本上继续补。',
+    prompt:'写一句通知：“周六十点，东门集合，自带水。”在副本 A 里只改时间为九点。再从原稿复制一份 B，只改地点为南门。把两句并排读。',
+    answer:'A 是九点东门，B 是十点南门。要是 B 变成九点南门，就把上一条分支的改动也带进来了。',
+    change:'换成你自己的文案，先圈出不能动的两个条件。有分支入口就从原稿分两路，没有则用两个空白文档。这里只检查文案，不验证工具的版本或权限。',
+    label:'如何保留两个独立版本',
+  },
+  {
+    when:/记账|个人财务|账单识别|报销单/,
+    title:'同一顿饭，截图和收据各发一次，账会翻倍吗？',
+    try:'先拿三行假账试一遍，不用上传真实账单。',
+    prompt:'付款通知：订单 A，午餐 36 元。商户小票：订单 A，午餐 36 元。付款通知：订单 B，午餐 36 元。按订单号列出支出，再合计。',
+    answer:'两笔，共 72 元。算成 108 元是把小票又记了一遍；只有 36 元则是把同价的两餐合并了。',
+    change:'遮住小票上的订单号，再试一次。两笔已付款仍是 72 元，小票应放进待核对，别让系统只凭金额悄悄删账。',
+    label:'记账工具怎样处理重复凭证',
   },
   {
     when:/记忆|上下文|长文本|长期任务|长任务|断点续|上下文压缩/,
@@ -137,6 +157,28 @@ function reading(item, cutoff) {
   return {url, date:stamp[2], posted, headline, plain, by};
 }
 
+// Last resort only: an editorial exercise, never a substitute for a ranked article.
+const rateLab = {
+  title:'多答对 15 道，准确率就提高了 15% 吗？',
+  try:'先用一道假设题练手，下面的数字不是报道里的实验结果。',
+  prompt:'同一套 100 道题，旧版答对 50 道，新版答对 65 道。周报里应该写「提高 15 个百分点」，还是「相对提高 30%」？',
+  answer:'两句都对。准确率从 50% 到 65%，差 15 个百分点；拿差值除以原来的 50%，相对提高了 30%。',
+  change:'如果新版是在 130 道题里答对 65 道呢？也是 50%。回到报道，先找两次测试的题目、分母和打分规则。条件不同，就别只看百分比断定谁更强。',
+};
+
+// Require the same metric and value(s) in the source, not just percentages
+// elsewhere in the page (e.g. deployment cost or an unrelated discount).
+function supportsRateLab(title, source) {
+  const compact = text => text.replace(/\s/g,'').replace(/％/g,'%')
+    .replace(/(?<![\d.])(\d{1,3}(?:\.\d+)?%)的?(成功率|准确率|通过率|正确率|完成率)/g,'$2$1');
+  const pattern = /(成功率|准确率|通过率|正确率|完成率)(?:从|由|为|高达|达|达到|：)?(\d{1,3}(?:\.\d+)?)%(?:(?:提[高升][至到]|[升降][至到]|到|→)(\d{1,3}(?:\.\d+)?)%)?/g;
+  const headline = compact(title);
+  const hit = [...headline.matchAll(pattern)][0];
+  if (!hit || hit[2]>100 || hit[3]>100 || headline.split('%').length!==hit[0].split('%').length) return false;
+  return [...compact(source).matchAll(pattern)].some(match =>
+    match[1]===hit[1] && match[2]===hit[2] && match[3]===hit[3]);
+}
+
 // Where an existing focus story sets up the lesson, point back to it rather
 // than citing it a second time. The exercise is ours, not a claimed author test.
 function practiceChoices(markdown, news, history, cutoff) {
@@ -169,6 +211,7 @@ function practiceChoices(markdown, news, history, cutoff) {
       if (links.length===1 && /^[\p{L}\p{N} ，、：？.\-]{5,48}$/u.test(title)) stories.push({title,url:links[0].url});
     }
   }
+  let rateChoice;
   for (const top of stories) {
     const source=byUrl.get(top.url);
     if (!source || !top.url.startsWith('https://') || (top.number!=null && !(top.number>=1 && top.number<=10)) ||
@@ -178,10 +221,15 @@ function practiceChoices(markdown, news, history, cutoff) {
         /SuperTechFans/i.test(source.source||'')) continue;
     const text=String(source.description || '').replace(/\[图片:[^\]]*\]|https?:\/\/\S+/g,'').trim();
     if (text.length<100) continue;
-    const lab=labs.find(l=>!recent.has(l.title) && l.when.test(top.title) && l.when.test(text));
+    const lab=labs.find(l=>!recent.has(l.title) && (l.when.test(top.title) || l.headline?.test(top.title)) && l.when.test(text));
     const ref=top.number ? '今日焦点第 '+top.number+' 条' : '本期「'+top.title+'」';
     if (lab) choices.push({lab,ref:'案例和原文见'+ref+'。',kind:'companion'});
+    else if (!rateChoice && !recent.has(rateLab.title) && /(?:Z|[+-]\d\d:\d\d)$/.test(source.published_date) &&
+        supportsRateLab(top.title,text)) {
+      rateChoice={lab:rateLab,ref:'案例和原文见'+ref+'。',kind:'companion'};
+    }
   }
+  if (!choices.length && rateChoice) choices.push(rateChoice);
   return choices;
 }
 
