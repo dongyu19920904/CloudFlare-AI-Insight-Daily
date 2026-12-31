@@ -148,8 +148,6 @@ import { shouldAdoptDailyRepair } from '../dailyRepairPolicy.js';
 import { prefetchDailySourceCategories } from '../dailySourcePrefetch.js';
 import { authorCandidates, fetchDailyAuthors } from '../dailyAuthorFeeds.js';
 import { mergeProductNews } from '../dailyProductSignals.js';
-import { loadKnowledgePacket } from '../dailyKnowledge.js';
-import { finishKnowledge } from '../dailyPractice.js';
 import { withOpenAiNote } from '../dailyOpenAiNote.js';
 import {
     buildStandaloneDailyFunPromptInput,
@@ -440,8 +438,7 @@ async function loadPreviousTopItems(env, dateStr, lookbackDays = 1) {
             if (candidateDate === previousDate) {
                 firstPreviousTopItems = topItems;
             }
-            const practice = previousMarkdown.match(/^##[ \t]+[^\n]*知识干货[^\n]*\s+###[ \t]+([^\r\n]+)/m)?.[1]?.trim();
-            allReplayItems.push(...allItems.map(item => ({ ...item, editionDate: candidateDate, ...(practice ? { practice } : {}) })));
+            allReplayItems.push(...allItems.map(item => ({ ...item, editionDate: candidateDate })));
         } catch (error) {
             console.warn(`[Scheduled] Failed to load previous daily ${candidateDate}, skipping replay filter for this date: ${error.message}`);
         }
@@ -3002,7 +2999,6 @@ export async function handleScheduledDailyPrefetch(event, env, ctx, specifiedDat
 }
 
 export async function handleScheduledDaily(event, env, ctx, specifiedDate = null, options = {}) {
-    const dailyStartedAt = Date.now();
     const dateStr = specifiedDate || getISODate();
     setFetchDate(dateStr);
     const debugInfo = buildBaseDebugInfo(dateStr, 'daily');
@@ -3075,8 +3071,6 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         selectedItems: selectedContentItems.length,
         funCandidates: Array.isArray(dailyFunContentItems) ? dailyFunContentItems.length : 0,
     });
-    // Internal KV, not an image request. Overlap the bounded read with the draft.
-    const knowledge = dateStr === getISODate() ? loadKnowledgePacket(env.DATA_KV, dateStr, dailyStartedAt) : null;
     let evidenceItems = [selectedContentItems, dailyFunContentItems, standaloneFunStories];
     let { outputOfCall3, dailySummaryMarkdownContent, validation: generatedValidation } = await generateDailyMarkdown(
         env,
@@ -3241,12 +3235,6 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         const summary = scoped.match(/^##[^\n]*今日摘要[^\n]*\s+```\s*([\s\S]*?)\s*```/m)?.[1];
         if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
         dailySummaryMarkdownContent = scoped;
-    }
-    if (knowledge && dateStr === getISODate()) {
-        const result = await finishKnowledge(dailySummaryMarkdownContent, await knowledge, dateStr,
-            allUnifiedData?.news || [], replayItems, checkFinal);
-        debugInfo.dailyKnowledge = { selected: result.selected, kind: result.kind, skipped: result.skipped };
-        dailySummaryMarkdownContent = result.markdown;
     }
     if (dryRun) {
         await reportScheduledProgress(options, 'daily', 'dry-run-complete', 100);

@@ -67,10 +67,12 @@ test('creator credits are not a video production technique; match the problem no
   assert.match(out.markdown,/净现金流入 240 元/);
   assert.doesNotMatch(out.markdown,/分镜/);
 });
-test('publishing schedules one packet read before model time, independent of remaining image slots',()=>{
-  const src=readFileSync(new URL('../src/handlers/scheduled.js',import.meta.url),'utf8').split('export async function handleScheduledDaily(')[1].split('async function publishValidatedDaily(')[0];
-  assert.equal(src.split('loadKnowledgePacket(').length,2);
-  assert.ok(src.indexOf('loadKnowledgePacket(')<src.indexOf('await generateDailyMarkdown('));
-  assert.match(src,/if \(knowledge && dateStr === getISODate\(\)\) \{\s*const result = await finishKnowledge/);
+test('the retired exercise is not fetched, loaded or added on any daily route',()=>{
+  const entry=readFileSync(new URL('../src/index.js',import.meta.url),'utf8');
+  const schedule=readFileSync(new URL('../src/handlers/scheduled.js',import.meta.url),'utf8');
+  assert.doesNotMatch(entry+schedule,/cloudKnowledge|dailyKnowledge|dailyPractice|prefetchCloudKnowledge|loadKnowledgePacket|finishKnowledge|withReviewedKnowledge/);
+  const src=schedule.split('export async function handleScheduledDaily(')[1].split('async function publishValidatedDaily(')[0];
+  assert.match(src,/await generateDailyMarkdown\(/);
+  assert.match(src,/scopeDailyClaims\(/);
   assert.doesNotMatch(src,/dailyMediaBudget > debugInfo.dailySourceMediaRequests/);
 });
