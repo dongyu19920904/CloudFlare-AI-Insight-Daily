@@ -4,8 +4,6 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import * as pages from '../src/dailyPagesNotification.js';
 import { scopeDailyClaims } from '../src/dailyDraftEvidence.js';
-import { loadKnowledgePacket } from '../src/dailyKnowledge.js';
-import { finishKnowledge } from '../src/dailyPractice.js';
 import { convertPlaceholdersToMarkdownImages } from '../src/helpers.js';
 import { resolveScheduledModeFromEvent } from '../src/scheduleRouting.js';
 
@@ -78,12 +76,11 @@ function publicationFixture({ healthy = false, failedWrite = false, draft = 'Fix
       const dryRun = Boolean(options.dryRun);
       const debugInfo = { dailyMediaBudget: 8, dailySourceMediaRequests: 8 };
       const replayItems = [];
-      const knowledge = dateStr === getISODate() ? loadKnowledgePacket(env.DATA_KV, dateStr, Date.now()) : null;
       const finalRules = {};
       let dailySummaryMarkdownContent = draft, outputOfCall3 = 'Fixture summary';
       ${dailyTail}
     ({ scheduled: handleScheduled, daily: handleScheduledDaily })`, {
-    resolveScheduledModeFromEvent, loadKnowledgePacket, finishKnowledge,
+    resolveScheduledModeFromEvent,
     getISODate: () => date,
     getYearMonth: value => value.slice(0, 7),
     reportScheduledProgress: async () => {},
