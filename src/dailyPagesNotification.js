@@ -22,6 +22,12 @@ export function normalizeDailyPagesVideos(markdown) {
 
 export function normalizeDailyPagesMarkdown(markdown) {
   let result = normalizeDailyPagesVideos(markdown);
+  // The existing Hugo hook proxies these PNGs at full size (up to 4K).
+  // Request a reading-size copy from that same proxy, after source checks.
+  // Only published standalone figures; never rewrite source links or code.
+  result = result.replace(/^(?:\x60{3}|~{3})[^\n]*\n[\s\S]*?(?:^(?:\x60{3}|~{3})[ \t]*\r?$|(?![\s\S]))|^!\[[^\]\r\n]*\]\((https:\/\/(?:platform\.theverge\.com\/wp-content\/uploads|raw\.githubusercontent\.com)\/[\w./-]+\.png)(?=[ \t")])/gm,
+    (match, url) => url ? match.slice(0, -url.length) + 'https://images.weserv.nl/?url=' +
+      encodeURIComponent(url) + '&w=960&output=webp' : match);
   if (!/`[ \t]*<\/?[A-Za-z]/.test(result) || /\{\{[<%]/.test(result)) return result;
 
   const literals = new Map();

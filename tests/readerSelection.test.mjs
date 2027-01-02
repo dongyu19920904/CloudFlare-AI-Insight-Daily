@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canLoadReading, insertReading, loadReading, pickReading } from '../src/waytoagiReading.js';
+import { isUsableDailyMediaUrl } from '../src/dailySectionSanitizer.js';
+import { normalizeDailyPagesMarkdown } from '../src/dailyPagesNotification.js';
+
+test('large PNG figures keep the exact source inside the existing proxy, never rewrite prose, examples or signed URLs',()=>{
+  for(const url of ['https://platform.theverge.com/wp-content/uploads/sites/2/plaud-note-pro.png',
+    'https://raw.githubusercontent.com/t8y2/motty/main/assets/readme-hero.png']){
+    const md='![演示]('+url+' "原图")', view=normalizeDailyPagesMarkdown(md);
+    const proxy=new URL(view.split('](')[1].split(' ')[0]);
+    assert.equal(proxy.hostname,'images.weserv.nl');assert.equal(proxy.searchParams.get('url'),url);
+    assert.equal(proxy.searchParams.get('w'),'960');assert.equal(normalizeDailyPagesMarkdown(view),view);
+    for(const other of [md.slice(1),md.replace('.png','.png?sig=test'),'~~~\n'+md+'\n~~~',md.replace('.com/','.com.example/')] ){
+      assert.equal(normalizeDailyPagesMarkdown(other),other);
+    }
+  }
+});
+
+test('a WeChat teaser is not an illustration of the experiment; retain the source figure',()=>{
+  const url='https://mmbiz.qpic.cn/sz_mmbiz_jpg/abc/';
+  assert.equal(isUsableDailyMediaUrl(url+'300?wxtype=jpeg&wxfrom=0'),false);
+  assert.equal(isUsableDailyMediaUrl(url+'640?wxtype=jpeg&wxfrom=0'),true);
+  assert.equal(isUsableDailyMediaUrl('https://example.com/images/300'),true);
+});
 
 test('three distinct photos permit a bounded reading lookup without using the final request',()=>{
   const pics=[1,2,3].map(i=>'![image](https://example.org/'+i+'.png)').join('\n');

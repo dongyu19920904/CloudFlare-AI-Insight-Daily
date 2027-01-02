@@ -62,6 +62,9 @@ export function isLowValueDailyMediaUrl(url) {
     if (hostname === "pbs.twimg.com" && segments.includes("profile_images")) {
       return true;
     }
+    // A WeChat feed's /300 square teaser can be a decorative cover, not
+    // the experiment pictured in the article. Keep full-size source URLs.
+    if (hostname === "mmbiz.qpic.cn" && basename === "300") return true;
 
     if (segments.some((segment) => /^(?:avatar|avatars|profile|profile-images|profile_images|logo|logos|icon|icons|favicon)$/.test(segment))) {
       return true;
