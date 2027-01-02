@@ -26,16 +26,19 @@ test('default preview still reads the existing Worker endpoint', async () => {
   assert.deepEqual(result.news, []);
 });
 
-test('authenticated preview reads only the four current-date KV values with redirects refused', async () => {
+test('preview uses only the same four daily lists and dated author pack as the run, with redirects refused', async () => {
   const requests = [];
   const result = await readCache(env, async (url, options) => {
     requests.push({ url, options });
+    if (url.endsWith('-daily-authors')) return Response.json({items:[],errors:['newsroom']});
     return Response.json([{ title: 'cached public source' }]);
   });
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
+  assert.equal(new Set(requests.map(r=>r.url)).size, 5);
+  assert.deepEqual(result['daily-authors'],{items:[],errors:['newsroom']});
   for (const { url, options } of requests) {
     assert.equal(new URL(url).origin, 'https://api.cloudflare.com');
-    assert.match(url, /\/values\/2026-10-23-(news|project|paper|socialMedia)$/);
+    assert.match(url, /\/values\/2026-10-23-(news|project|paper|socialMedia|daily-authors)$/);
     assert.equal(options.method, undefined);
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers.Authorization, 'Bearer test-token');

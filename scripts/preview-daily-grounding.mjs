@@ -20,16 +20,17 @@ if (sourceCacheAccess === 'cloudflare-kv') {
     throw new Error('Authenticated source cache configuration is missing or invalid');
   }
   data = { date };
-  for (const category of ['news', 'project', 'paper', 'socialMedia']) {
+  for (const category of ['news', 'project', 'paper', 'socialMedia', 'daily-authors']) {
     const key = encodeURIComponent(`${date}-${category}`);
     const response = await originalFetch(`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}/values/${key}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000), redirect: 'error',
     });
+    if (response.status === 404 && category === 'daily-authors') continue;
     if (response.status === 404) data[category] = [];
     else {
       if (!response.ok) throw new Error(`Authenticated source cache ${category}: HTTP ${response.status}`);
       data[category] = await response.json();
-      if (!Array.isArray(data[category])) throw new Error(`Invalid cached array: ${category}`);
+      if (!Array.isArray(category === 'daily-authors' ? data[category]?.items : data[category])) throw new Error(`Invalid cached array: ${category}`);
     }
   }
 } else if (sourceCacheAccess === 'worker') {
@@ -94,7 +95,7 @@ const env = { ...vars, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, ANTHROP
       if (faqHistory.has(key)) return faqHistory.get(key);
       if (key.startsWith(`${date}-`)) {
         const category = key.slice(date.length + 1);
-        if (Array.isArray(data[category])) return JSON.stringify(data[category]);
+        if (Array.isArray(data[category]) || (category === 'daily-authors' && data[category])) return JSON.stringify(data[category]);
       }
       return null;
     },

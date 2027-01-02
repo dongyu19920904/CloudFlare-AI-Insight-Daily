@@ -49,6 +49,7 @@ import { createOrUpdateGitHubFile, getGitHubFileContent, getGitHubFileSha } from
 import { buildDailyPromptSelection } from '../dailyPromptSelection.js';
 import { groundDailyNewsSources } from '../dailyNewsGrounding.js';
 import { loadDailyRadar, radarCoverage } from '../dailyRadar.js';
+import { loadReading, insertReading } from '../waytoagiReading.js';
 import { selectAlternateDailySources, shouldReselectDailySources } from '../dailyAlternateSelection.js';
 import {
     buildOpportunityPaths,
@@ -1481,7 +1482,7 @@ async function loadScheduledContext(env, dateStr, debugInfo, options = {}) {
                 Object.assign(debugInfo.dailyAuthorSources, { updates: authors.updates.length, errors: pack?.errors });
             } catch { debugInfo.dailyAuthorSources = { skipped: true }; }
         }
-        selection = buildDailyPromptSelection(allUnifiedData, env);
+        selection = buildDailyPromptSelection(allUnifiedData, env, { replayItems });
         const selected = new Set(selection.selectedContentItems.map(text => text.match(/^Url: (.+)$/m)?.[1]));
         if (radar) debugInfo.dailyRadar.selected = allUnifiedData.news.filter(item =>
             (item.details?.radarScore || item.details?.viaRadar) && selected.has(item.url)).length;
@@ -3203,6 +3204,12 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     }
 
     debugInfo.dailyMediaBudget = dailyMediaBudget(debugInfo, Boolean(event?.cron && specifiedDate));
+    // Spend one optional media read, not a new cron, model request or write.
+    let reading;
+    if (dateStr === getISODate() && debugInfo.dailyMediaBudget >= 4) {
+        debugInfo.dailyMediaBudget--;
+        reading = await loadReading(dateStr, replayItems);
+    }
     try {
         const media = await enrichDailySourceMedia(dailySummaryMarkdownContent, allUnifiedData, env,
             { maxRequests: debugInfo.dailyMediaBudget });
@@ -3236,6 +3243,12 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
         if (summary && dailySummaryMarkdownContent.includes(outputOfCall3.trim())) outputOfCall3 = summary;
         dailySummaryMarkdownContent = scoped;
     }
+    try {
+        const withReading = insertReading(dailySummaryMarkdownContent, reading, checkFinal);
+        debugInfo.waytoagi = withReading !== dailySummaryMarkdownContent
+            ? { date:reading.date, url:reading.url } : { skipped:true };
+        dailySummaryMarkdownContent = withReading;
+    } catch { debugInfo.waytoagi = { skipped:true }; }
     if (dryRun) {
         await reportScheduledProgress(options, 'daily', 'dry-run-complete', 100);
         debugInfo.dailyWouldPublish = true;

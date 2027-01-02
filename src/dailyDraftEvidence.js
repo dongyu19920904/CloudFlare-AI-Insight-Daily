@@ -518,6 +518,16 @@ export function scopeDailyClaims(markdown, items) {
       if (links.length !== 1) return block;
       const source = sources.get(links[0].url);
       if (!source) return block;
+      if (!fun && /关闭.{0,8}为所有用户改进模型.{0,10}打开全局隐私控制/.test(source) &&
+          /两个开关|全局隐私控制/.test(block)) {
+        const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
+        return prefix + 'ChatGPT 的两个隐私开关，方向正好相反\n\n' +
+          '**不想让新对话参与训练，关的是“为所有用户改进模型”。** 在设置的数据控制里，' +
+          '[另一项全局隐私控制](' + links[0].url + ')则要打开，才会向访问的网站发送退出信号。' +
+          '它不是第二个训练开关，部分地区或客户端可能看不到。🔒\n\n' +
+          (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
+          (/^---$/m.test(block) ? '---\n\n' : '');
+      }
       if (product) {
         block = reportedConcern(block, source);
         // A brief headline cannot establish that a desktop is no longer
@@ -583,6 +593,10 @@ export function scopeDailyClaims(markdown, items) {
     // Summaries come from a separate model call. Change only a single matching
     // subject from the actual TOP, not a quote or another outlet's account.
     const top = result.find(s => /^##[^\n]*今日焦点/.test(s)) || '';
+    if (top.includes('两个隐私开关，方向正好相反')) {
+      section = section.replace(/^.*(?:ChatGPT|隐私|数据训练).*(?:都关|分别关|全关|一起关|同时关).*$/gm,
+        '不想让 ChatGPT 新对话参与训练，关闭“为所有用户改进模型”；全局隐私控制是另一回事。');
+    }
     // Summarization ran before de-duplication. Do not lead the edition with
     // a named entity that didn't survive the final edit.
     const body = result.filter(s => !/^##[^\n]*今日摘要/.test(s)).join('\n')

@@ -44,6 +44,17 @@ async function replay({ index = stories, rss = stories, meta = {}, existing = []
   return { ...out, calls };
 }
 
+test('a model launch and an unrelated story naming its competitors are different events', async () => {
+  const grok = candidate('https://the-decoder.com/grok-5-in-beta/',
+    'SpaceXSI launches Grok 5 in beta narrowing the gap with OpenAI and Anthropic',
+    'Grok 5 is launching as the new flagship AI model for coding, engineering, and knowledge work.');
+  const incident = {title:'跨年大瓜！OpenAI、Anthropic隐私暴雷，Tibo打脸', url:'https://36kr.com/p/1234'};
+  const input = {index:[grok], rss:[grok]};
+  assert.equal((await replay({...input, existing:[incident]})).items.length, 1);
+  assert.equal((await replay({...input, existing:[grok]})).items.length, 0);
+  assert.equal((await replay({...input, existing:[{...incident,title:grok.title}]})).items.length, 0);
+});
+
 test('radar can only discover an original; URLs, copy and timestamps come from the fixed feeds', async () => {
   const attack = {url:'https://openai.com.evil.invalid/index/fake'};
   const { items, stats, calls } = await replay({ index: [...stories, attack] });

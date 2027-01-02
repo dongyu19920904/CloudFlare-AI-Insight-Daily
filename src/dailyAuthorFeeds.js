@@ -196,7 +196,17 @@ export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = fa
       catch { return null; }
     }));
   };
+  // Start the two core release feeds before optional aggregators can exhaust
+  // the shared prefetch budget. Keep the request list and result order intact.
+  const release = async repo => {
+    if (!includeBriefing && ['openclaw/openclaw','fastapi/fastapi'].includes(repo)) return [];
+    const raw = await get(repo, 'https://api.github.com/repos/' + repo + '/releases?per_page=3', 1500000);
+    if (!raw) return [];
+    try { return releaseEntries(repo, JSON.parse(raw), now); }
+    catch { errors.push(repo); return []; }
+  };
   try {
+    const early = new Map((includeBriefing ? ['openai/codex','anthropics/claude-code'] : []).map(repo => [repo, release(repo)]));
     const [official, news, tibo, authors, ...releases] = await Promise.all([
       get('changelog', 'https://learn.chatgpt.com/docs/changelog/rss.xml', 96000).then(xml => changelogEntries(xml, now)),
       get('newsroom', 'https://openai.com/news/rss.xml', 64000).then(xml => changelogEntries(xml, now)),
@@ -213,13 +223,7 @@ export async function fetchDailyAuthors(now = Date.now(), { includeBriefing = fa
           .then(xml => readerUpdates(xml, 'mobile', now))
           .catch(() => { errors.push('mobile-updates'); return []; }),
       ] : []),
-      ...Array.from(RELEASES.keys(), async repo => {
-        if (!includeBriefing && ['openclaw/openclaw','fastapi/fastapi'].includes(repo)) return [];
-        const raw = await get(repo, 'https://api.github.com/repos/' + repo + '/releases?per_page=3', 1500000);
-        if (!raw) return [];
-        try { return releaseEntries(repo, JSON.parse(raw), now); }
-        catch { errors.push(repo); return []; }
-      }),
+      ...Array.from(RELEASES.keys(), repo => early.get(repo) ?? release(repo)),
     ]);
     return { items: [...official, ...news, ...tibo, ...authors, ...releases.flat()].filter(Boolean), errors,
       ...(errors.length ? {failures} : {}) };

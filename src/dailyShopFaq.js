@@ -990,6 +990,12 @@ function sceneFallback(scene, originalFaq) {
     : /半价/.test(product.name) ? '原账号快到期，先查半价资格，符合再看' + link + '。'
     : /续费|充值/.test(product.name) ? '想继续用原账号，等会员到期再看' + link + '。'
     : '本来就需要单独一个账号，再看' + link + '的交付说明。';
+  if (topic === 'ChatGPT' && !relay && /全局隐私控制|Global Privacy Control/i.test(scene.sourceText) &&
+      /改进模型|数据用于训练/.test(scene.sourceText)) {
+    return header + '### ChatGPT 不想让新对话参与训练，两个开关都要关吗？\n\n' +
+      '**不用。** [这两个选项](' + sourceUrl + ')管的不是一件事。到「设置 → 数据控制」关闭“为所有用户改进模型”。' +
+      '如果界面有全局隐私控制，打开它才会向访问的网站发送退出信号。买会员不能替你改设置。' + requirement;
+  }
   if (scene.tier && !relay) {
     return header + '### ' + topic + ' 的新功能，先看套餐还是直接续费？\n\n' +
       '**先对档位，再看入口。** ' + source + '提到了 ' + scene.tier +

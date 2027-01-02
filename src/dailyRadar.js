@@ -43,7 +43,7 @@ function storyKey(value) {
   } catch { return ''; }
 }
 
-async function boundedText(response, maxBytes) {
+export async function boundedText(response, maxBytes) {
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel();
     throw Error('bad-response');
@@ -170,6 +170,12 @@ function fromFeed(xml, feed, keys, now) {
 // Scoring is based only on text recovered at the publisher, never on radar's translation.
 function utility(item) {
   const text = item.title + ' ' + item.description;
+  if (/\b(?:launches?|releases?|introduces?)\s+(?:Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i.test(item.title) &&
+      !/rumou?r|reportedly|could|might|expected|upcoming|leaked?/i.test(item.title)) return 4;
+  // Disclosures name the affected data rather than a launch or a benchmark.
+  if (/\b(?:Anthropic|Claude|OpenAI|ChatGPT|Gemini|DeepSeek)\b/i.test(text) &&
+      /(?:sent|shared|exposed|disclosed|leaked)\b.{0,100}\b(?:chats?|location|personal data|conversations?)\b/i.test(text) &&
+      /unintentionall?y?|without (?:permission|consent)|third party|privacy incident/i.test(text)) return 4;
   if (!/\b(?:AI|agents?|ChatGPT|Codex|Gemini|Claude|Copilot|LLMs?|models?|GPT|machine learning|generative|DeepSeek)\b/i.test(text)) return 0;
   // A change the reader can inspect: an edited result, or a documented hands-on test.
   if (item.source === 'TechRadar' &&
@@ -276,7 +282,10 @@ export async function loadDailyRadar(existing, previous = [], {
         return { item, value };
       }).filter(({value}) => value > 0).sort((a,b) => b.item.details.radarScore - a.item.details.radarScore);
       const pick = ranked.find(({item}) => !known.some(other => {
-        if (isSimilarReplayTitle(item.title, other.title)) return true;
+        // Competitors named after "with/against" are not the launch subject.
+        // Do not let two incidental names match an unrelated privacy report.
+        const headline = item.title.replace(/\s+(?:(?:narrowing|closing) the gap (?:with|against)|compared (?:to|with)|versus)\s+.*$/i, '');
+        if (item.title === other.title || isSimilarReplayTitle(headline, other.title)) return true;
         if (replayKey(other) !== replayKey(item)) return false;
         // Only this rolling page has a publisher date per entry. An old
         // edition cannot have covered a later release under the same URL.

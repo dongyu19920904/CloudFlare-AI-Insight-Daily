@@ -7,7 +7,7 @@ import { isOfficialAccountOpportunityUrl } from "./accountOpportunityUtils.js";
 import { extractTelegramDailyImageCandidate } from "./dailyTelegramImageArchive.js";
 import {
   dailySignalTime, dailySocialContentFingerprint, focusDailyDigestItem, getDailyEditorialPriority,
-  dailyItemBody, hasReaderDemo,
+  dailyItemBody, hasReaderDemo, isOfficialDailyPublisher,
   isMajorDailyAcquisition, isMajorDailyProductUpdate, isTitleOnlyDailyItem, isUnconfirmedDailyModelRumor,
 } from './dailyEditorialSignals.js';
 import {
@@ -345,7 +345,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
       candidate,
       funScore: scoreDailyFunCandidate(candidate),
     }))
-    .filter(({ candidate, funScore }) => !candidate.radarScore && !candidate.change &&
+    .filter(({ candidate, funScore }) => !candidate.serious && !candidate.radarScore && !candidate.change &&
       candidate.sourceType !== "paper" && !candidate.isOfficialMajorModelLaunch &&
       !candidate.isFirstPartyMajorModelLaunch && funScore >= 55
     )
@@ -364,7 +364,7 @@ function selectDailyFunCandidates(buckets, orderedSourceTypes, limit) {
 function collectStandaloneFunStories(buckets) {
   return ["socialMedia", "news"].flatMap(type => buckets.get(type) || [])
     .filter(item => {
-      if (item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
+      if (item.serious || item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
       if (item.sourceType === 'socialMedia' && (hasVisualMishap(story) || hasEditingDemo(item.title + ' ' + story))) return true;
@@ -581,6 +581,7 @@ function getDailyPromptEntityKey(candidate) {
 }
 
 function getDailyPromptEntityCountKey(candidate) {
+  if (candidate.launchSubject) return 'editorial:' + candidate.launchSubject;
   // An actionable service incident is not a feature announcement. Keep one alert,
   // and one cross-vendor benchmark, rather than attributing a table to its winner.
   if (candidate.change === 'incident') return 'service:incident';
@@ -857,6 +858,61 @@ function isDuplicateDailyPromptCandidate(candidate, selectedCandidates) {
   });
 }
 
+// A digest and a social post may have different URLs and anchor text. Require
+// a versioned name AND a distinctive measurement, not merely the same company.
+function repeatedRelease(title, previous) {
+  const keys = text => String(text).toLowerCase().match(/\b[a-z][\w]*-\d[\w.-]*[a-z0-9]\b|\b\d+\.\d+\s*[bt]\b/g) || [];
+  const facts = keys(title);
+  return facts.some(x => /[a-z]-\d/.test(x)) && facts.some(x => /^\d/.test(x)) &&
+    previous.some(row => {
+      const old = keys(row.headline);
+      return facts.some(x => /[a-z]-\d/.test(x) && old.includes(x)) &&
+        facts.some(x => /^\d/.test(x) && old.includes(x));
+    });
+}
+
+function rankDailyStory(candidate, previous) {
+  const text = candidate.title + ' ' + candidate.plainText;
+  const launch = candidate.title.match(/\b(?:launches?|releases?|introduces?)\s+(Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i);
+  if (launch && candidate.radarScore) {
+    const subject = launch[1].toLowerCase();
+    candidate.launchSubject = ({grok:'xai', gpt:'openai', gemini:'google', claude:'anthropic'})[subject] || subject;
+    if (/\bbeta\b|preview/i.test(candidate.title)) candidate.itemText += '\n编辑要点：这是测试版，不等于正式全量。保留产品和发布主体；拿来对比的公司不是发布方。';
+  }
+  const official = isOfficialDailyPublisher(candidate.url);
+  const incident = /privacy incidents?|data (?:breach|leak)|隐私事故|数据泄露|安全事件/i.test(text);
+  const response = /disclosed|apologi[sz]|auditing|confirmed|通知用户|致歉|披露|修复了/i.test(text);
+  candidate.serious = incident || /隐私|privacy|数据用于训练|(?:额度|配额).{0,8}重置|reset for all .*quota/i.test(text);
+  if (incident && response && official) {
+    candidate.itemText += '\n编辑要点：正式披露。写清已确认的影响、正在查什么和仍不确定的部分，不当趣闻，不把整改计划写成已解决。';
+    // Presentation scores alone are too late: a discussion would already have
+    // taken the publisher slot before the social bucket is considered.
+    candidate.editorialPriority = Math.max(candidate.editorialPriority, 108);
+    return 0;
+  }
+  if (repeatedRelease(candidate.title, previous) && !/修复|撤回|下架|开放.{0,6}API|更正|回滚/.test(candidate.title)) return -Infinity;
+  if (/招聘|招募/.test(candidate.title) && !/裁员|就业|薪资|岗位变化/.test(candidate.title)) return -Infinity;
+  // Do not reward a stray AI mention several screens below an unrelated headline.
+  if (!candidate.change && !hasAiRelevanceSignal(candidate.title + ' ' + candidate.plainText.slice(0,500)) &&
+      !hasEditingDemo(text) && !official && candidate.description?.length > 900) return -Infinity;
+  if (candidate.serious && /全局隐私控制|global privacy control/i.test(text) && /改进模型|模型训练|训练模型/.test(text)) {
+    candidate.itemText += '\n编辑要点：这是设置说明，不是新功能或会员权益。若保留，应逐项按来源核对方向：关闭“为所有用户改进模型”，有该设置时开启全局隐私控制。标题、摘要和正文不能说两个都关。';
+    return -32;
+  }
+  if (/reset for all .*quota on|reset for all .*limits on/i.test(text) && /Link: https:\/\/x\.com\//.test(text)) {
+    candidate.itemText += '\n编辑要点：消息是转述，限定具体产品，回顾年份不是额度所属年份，不代表读者个人已到账。';
+    return 43;
+  }
+  if (/按住|拖入|选中|快捷键/.test(text) && /松开|松手|只留下|只保留|自动填入|前后对比/.test(text)) return 40;
+  if (/开源|发布/.test(candidate.title) && /局部编辑|局部修改|多轮编辑/.test(text) && /不会影响|保留|不变/.test(text)) {
+    candidate.serious = true;
+    candidate.editorialPriority = Math.max(65, candidate.editorialPriority);
+  }
+  if (/^(?:Ask HN|提问|讨论)[：:]|同学多么[？?]?$|远离.{0,8}AI|(?:愚蠢|微商真谛|晒单炫富)/i.test(candidate.title) &&
+      !/对照实验|复现步骤|实测对比/.test(text)) return -32;
+  return 0;
+}
+
 export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}) {
   const excludedSourceUrls = new Set(
     (options.excludedSourceUrls || []).map(normalizeReplayUrl).filter(Boolean)
@@ -958,7 +1014,10 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
           (candidate.productRelease ? (item.details.preview ? 24 : age < 24 * 3600000 ? 60 : 42) : 68);
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
-      candidate.score = scoreDailyPromptCandidate(candidate);
+      const readerScore = options.replayItems && ['news', 'socialMedia'].includes(candidate.sourceType)
+        ? rankDailyStory(candidate, options.replayItems) : 0;
+      if (!Number.isFinite(readerScore)) continue;
+      candidate.score = scoreDailyPromptCandidate(candidate) + readerScore;
       // Offer an edge to fresh, inspectable examples in ordinary sources, not to
       // hype, an old repost or a change already boosted by the product/radar lane.
       if (['news','socialMedia'].includes(candidate.sourceType) && !candidate.change &&
