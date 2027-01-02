@@ -94,6 +94,8 @@ export async function groundDailyNewsSources(data, preferredPromptItems = [], de
   const current = t => t <= now && now - t < 48 * 3600000;
   const roundup = item => /SuperTechFans/i.test(item.source || '');
   const keep = new Map(), thin = [];
+  const isTeaser = row => /^https:\/\/www\.qbitai\.com\/20\d\d\/\d{2}\/\d+\.html$/.test(row.url) &&
+    plain(row.description).length < 45;
   for (const item of data.news || []) {
     if (roundup(item)) {
       if (!current(dailySignalTime(item))) continue;
@@ -106,15 +108,19 @@ export async function groundDailyNewsSources(data, preferredPromptItems = [], de
       thin.push(item);
       continue;
     }
-    if (isDiscussionMetadataOnly(item)) thin.push(item);
+    if (isDiscussionMetadataOnly(item) || isTeaser(item)) thin.push(item);
     else keep.set(item, item);
   }
   const targets = [...thin].sort((a, b) => Number(preferred.has(b.url)) - Number(preferred.has(a.url))).slice(0, 6);
+  // Never spend a batch of reads on one publisher, nor publish its teaser alone.
+  const teaser = targets.find(x => isTeaser(x) && /研究|测试|实验|模型|演示/.test(x.title));
+  const oneTeaser = teaser || targets.find(isTeaser);
   const verified = new Map();
   const rows = [];
   let requests = 0;
   let cursor = 0;
   async function process(item) {
+    if (isTeaser(item) && item !== oneTeaser) return;
     const row = { url: item.url, status: 'unavailable' };
     rows.push(row);
     try {
@@ -150,6 +156,24 @@ export async function groundDailyNewsSources(data, preferredPromptItems = [], de
             row.status = 'dated';
             return;
           }
+        }
+        if (isTeaser(item)) {
+          const article = html.split('<div class="article">')[1]?.split(/<div class="(?:tags|share|related)/)[0] || '';
+          const day = article.match(/<span class="date">(\d{4}-\d{2}-\d{2})<\/span>/)?.[1];
+          const clock = article.match(/<span class="time">(\d\d:\d\d:\d\d)<\/span>/)?.[1];
+          const time = Date.parse(day + 'T' + clock + '+08:00');
+          const title = plain(article.match(/<h1>([^<]+)<\/h1>/)?.[1]);
+          if (!title || title !== plain(item.title) || !current(time)) throw new Error('source-mismatch');
+          const body = article.split('</blockquote>').at(-1).split(/<h2\b/)[0].slice(0,10000);
+          // Hotlinking the inline figures is unreliable. Leave them to the
+          // normal source media path, which checks the actual image response.
+          const excerpt = [...body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m=>plain(m[1].replace(/<img\b[^>]*>/gi,''))).filter(Boolean).join(' ').slice(0,1000);
+          if (excerpt.length < 160) throw new Error('insufficient-excerpt');
+          verified.set(item, {...item, published_date:new Date(time).toISOString(), description:excerpt,
+            details:{...item.details, content_html:excerpt,
+              articleEvidence:{title, url:item.url, excerpt, kind:'article-excerpt'}}});
+          row.status='grounded'; row.title=title; row.kind='article-excerpt';
+          return;
         }
         const evidence = extractDailyArticleEvidence(html, item.url);
         if (!evidence) throw new Error('no-article-evidence');

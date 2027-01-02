@@ -149,18 +149,30 @@ function fromFeed(xml, feed, keys, now) {
   return sourceEntries(xml, feed).flatMap(item => {
     const key = storyKey(item.link);
     const published = Date.parse(item.publishedAt);
-    if (!keys.has(key) || !feed.path.test(key) || !Number.isFinite(published) ||
+    if (!key || !feed.path.test(key) || !Number.isFinite(published) ||
         published > now || now - published > 48 * HOUR) return [];
     const title = stripHtml(item.title);
+    // Another publisher can link to a vendor's notice rather than this story.
+    // Require the affected brand in the headline, the same vendor host in the
+    // discovery set and a recent, dated report from a configured publisher.
+    const notice = !keys.has(key) && feed.name === 'The Verge' && now - published <= 24 * HOUR &&
+      title.match(/^([a-z]{4,24}) says .{0,80}(?:accessed|exposed|shared) .{0,30}(?:private|personal|customer)/i);
+    if (!keys.has(key) && !(notice && [...keys].some(k =>
+      /^security\.[a-z]+\.(?:ai|com)\/notice$/.test(k) && k.split('.')[1] === notice[1].toLowerCase()))) return [];
     const html = item.description.replace(/<p>\s*The (?:post|article) <a\b[\s\S]*$/i, '');
     const description = stripHtml(html.replace(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi, '')
       .replace(/<(?:img|video)\b[^>]*>/gi, '')).replace(/(?:\[…\]|…)\s*Read the full story.*$/i, '').slice(0, 900);
     if (!title || description.length < 70 || description === title) return [];
     if (feed.name === 'TechRadar' && (description.length < 240 || /sponsored|best deals|promo code|rumou?r|leak/i.test(title))) return [];
     const image = html.match(/<img\b[^>]*\bsrc="(https:\/\/(?:storage\.googleapis\.com\/gweb-uniblog-publish-prod|developer-blogs\.nvidia\.com\/wp-content\/uploads)\/[\w./-]+)"/i)?.[1];
-    const content = image && !feed.media ? '<img src="' + image + '">' + description : description;
+    if (notice && (!/\bAI\b/i.test(description) || !/data breach|unauthorized access/i.test(description))) return [];
+    const feature = feed.name === 'The Verge' && html.match(/<img\b[^>]*?\bsrc="(https:\/\/platform\.theverge\.com\/wp-content\/uploads\/sites\/\d+\/\d{4}\/\d{2}\/[\w.-]+\.(?:png|jpe?g|webp))(?:\?[^"]*)?"/i)?.[1];
+    const content = feature && !/logo|avatar|icon/i.test(feature)
+      ? '<img src="' + feature + '">' + description
+      : image && !feed.media ? '<img src="' + image + '">' + description : description;
     return [{ id: key, type: 'news', title, description, source: feed.name, url: item.link,
       published_date: new Date(published).toISOString(), details: { content_html: content,
+        ...(notice ? {noticeMatch:true} : {}),
         ...(feed.name === 'TechRadar' && /^https:\/\/cdn\.mos\.cms\.futurecdn\.net\/[\w./-]+$/.test(item.cover)
           ? {feedImage:item.cover} : {}),
         sourceKind: feed.media ? 'radar-media' : 'radar-official' } }];
@@ -171,6 +183,7 @@ function fromFeed(xml, feed, keys, now) {
 // Scoring is based only on text recovered at the publisher, never on radar's translation.
 function utility(item) {
   const text = item.title + ' ' + item.description;
+  if (item.details.noticeMatch) return 5;
   if (item.source === 'Simon Willison' && /\b(?:Grok|Gemini|Claude|GPT|DeepSeek|Qwen)[ -]?\d/i.test(item.title) &&
       /benchmarks?|tested|tried|evaluat(?:ed|ion)|measured/i.test(item.description)) return 4;
   if (/\b(?:launches?|releases?|introduces?)\s+(?:Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i.test(item.title) &&
@@ -307,7 +320,9 @@ export async function loadDailyRadar(existing, previous = [], {
   }
   // Only read article paths from the matching publisher feed, never a URL supplied by the index.
   const readers = items.filter(item =>
-    /^https:\/\/(?:techcrunch\.com\/\d{4}\/\d{2}\/\d{2}|developer\.nvidia\.com\/blog|www\.theverge\.com\/[\w-]+\/\d+|www\.wired\.com\/story)\/[\w-]+\/?$/.test(item.url));
+    !item.details.noticeMatch && (item.source !== 'The Decoder' ||
+      /\b(?:launches?|releases?|introduces?)\s+(?:Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i.test(item.title)) &&
+    /^https:\/\/(?:techcrunch\.com\/\d{4}\/\d{2}\/\d{2}|developer\.nvidia\.com\/blog|www\.theverge\.com\/[\w-]+\/\d+|www\.wired\.com\/story|the-decoder\.com)\/[\w-]+\/?$/.test(item.url));
   stats.articlesRead = 0;
   await Promise.all(readers.map(async item => {
     if (signal.aborted) return;
@@ -315,6 +330,12 @@ export async function loadDailyRadar(existing, previous = [], {
       const html = await get(item.url, item.url.startsWith('https://www.wired.com/story/') ? 1500000 : 850000);
       const evidence = extractDailyArticleEvidence(html.replace(/<p\b[^>]*>Posts from this (?:topic|author) will be added[^<]*<\/p>/gi, ''), item.url);
       if (evidence?.kind !== 'article-excerpt' || !isSimilarReplayTitle(item.title, evidence.title)) return;
+      if (item.source === 'The Decoder') {
+        const figure = html.match(/<figure\b[^>]*>[\s\S]*?<\/figure>/i)?.[0] || '';
+        const chart = figure.match(/<img\b[^>]*\bsrc="(https:\/\/the-decoder\.com\/wp-content\/uploads\/\d{4}\/\d{2}\/[\w.-]+\.(?:png|webp|jpe?g))"/i)?.[1];
+        if (chart && !/logo|avatar|icon/i.test(chart) && /<figcaption\b/.test(figure))
+          item.details.content_html = '<img src="' + chart + '">' + item.details.content_html;
+      }
       const excerpt = [...new Set(evidence.excerpt.split('\n').filter(line => !/daily email digest|posts from this (topic|author)/i.test(line)))].join(' ');
       if (excerpt.length <= item.description.length) return;
       item.details.articleEvidence = { ...evidence, excerpt: excerpt.replace(/&#8217;/g, "'") };

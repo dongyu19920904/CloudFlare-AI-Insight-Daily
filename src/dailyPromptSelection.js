@@ -582,6 +582,7 @@ function getDailyPromptEntityKey(candidate) {
 }
 
 function getDailyPromptEntityCountKey(candidate) {
+  if (candidate.reportedIncident) return 'incident:' + candidate.reportedIncident;
   if (candidate.privacySetting) return 'editorial:training-settings';
   if (candidate.launchSubject) return 'editorial:' + candidate.launchSubject;
   // An actionable service incident is not a feature announcement. Keep one alert,
@@ -615,7 +616,7 @@ function isProjectLikeDailyPromptCandidate(candidate) {
   if (/github\.com\/(?!features\/|topics\/|marketplace\/|blog\/)[^/\s)#?]+\/[^/\s)#?]+/i.test(text)) {
     return true;
   }
-  return /寮€婧?椤圭洰|GitHub\s*(椤圭洰|浠撳簱)|浠撳簱|repo(?:sitory)?|open[-\s]?source\s+project/i.test(text);
+  return /开源项目|GitHub\s*(项目|仓库)|仓库|\brepo(?:sitory)?\b|open[-\s]?source\s+project/i.test(text);
 }
 
 function extractMatchTokens(item) {
@@ -663,7 +664,9 @@ function buildDailyPromptCandidate(item) {
   if (!item || typeof item !== "object") return null;
 
   const sourceType = inferDailyPromptSourceType(item);
-  const stableContentHtml = removeUnusableMediaTagsFromHtml(item.details?.content_html);
+  const stableContentHtml = removeUnusableMediaTagsFromHtml(item.details?.content_html)
+    .replace(/<video\b[^>]*>\s*<source\b[^>]*\bsrc="(https:\/\/video\.twimg\.com\/[\w/.-]+\.mp4(?:\?tag=\d+)?)"[^>]*>/gi,
+      '<video src="$1">');
   const mediaPlaceholders = extractMediaPlaceholdersFromHtml(stableContentHtml);
   const itemHasMedia = mediaPlaceholders.length > 0;
   const articleEvidence = item.details?.articleEvidence;
@@ -769,7 +772,9 @@ function buildDailyPromptCandidate(item) {
   const featureAccess = (item.details?.radarScore && /\b(?:now free|available for free|free users)\b/i.test(item.title)) ||
     (change === 'readerUpdate' && /\b(?:ends?|loses?) (?:unlimited )?free\b/i.test(item.title) &&
       /\b(?:ending unlimited free|usage allowance|no longer free)\b/i.test(item.description));
-  const isWelfare = isWelfareCandidateText(featureAccess ? welfareText.replace(/\bfree\b/gi, '') : welfareText);
+  // A plan list in an incident report (Free, Pro, Max…) isn't a giveaway.
+  const offerText = welfareText.replace(/\bFree(?=\s*[,、，/]\s*(?:Plus|Pro|Max|Team)\b)/gi, '');
+  const isWelfare = isWelfareCandidateText(featureAccess ? offerText.replace(/\bfree\b/gi, '') : offerText);
   if (isWelfare) {
     itemText += "\nPlacement Hint: This is a welfare/freebie item. Put at most one such item in 值得关注, not TOP.";
   }
@@ -873,8 +878,44 @@ function repeatedRelease(title, previous) {
     });
 }
 
-function rankDailyStory(candidate, previous) {
+function rankDailyStory(candidate, previous, ageHours) {
   const text = candidate.title + ' ' + candidate.plainText;
+  // Long reports often start with reactions. Pull the actual incident and its
+  // resolution from the same source before the short prompt cuts them off.
+  if (candidate.sourceType === 'news' && ageHours >= 0 && ageHours < 24 &&
+      /隐私|数据安全|泄露/.test(candidate.title) && !candidate.isWelfare) {
+    const body = String(candidate.description || '').slice(0,6500).replace(/\[图片:[^\]]*\]/g,' ');
+    const sentences = body.match(/[^。！？\n]+[。！？]/g) || [];
+    const fact = sentences.find(s => s.length <= 160 && /确认|承认|披露/.test(s) &&
+      /关闭|禁用|拒绝/.test(s) && /发送|发回|上传/.test(s) && /Codex|ChatGPT|Gemini|Claude/.test(s));
+    const fix = sentences.find(s => s.length <= 125 && /OpenAI|Anthropic|Google|谷歌/.test(s) &&
+      /已停用|已禁用|已暂停|已停止/.test(s));
+    if (fact && fix && sentences.indexOf(fix) > sentences.indexOf(fact) &&
+        !/传言|未经证实|尚未确认|网传|未获证实/.test(fact+fix)) {
+      candidate.reportedIncident = /Codex/i.test(fact) ? 'codex' : fact.match(/ChatGPT|Gemini|Claude/i)[0].toLowerCase();
+      candidate.serious = true;
+      candidate.editorialPriority = Math.max(89, candidate.editorialPriority);
+      const excerpts = [fact, fix].map(x=>x.trim()).join(' ');
+      // A long roundup can start with unrelated promotional / reaction images.
+      // Keep only a figure immediately following the verified resolution.
+      const afterFix = candidate.description.split(fix.trim())[1]?.match(/^[^\[\n]{0,140}\[图片:\s*(https:[^\]\s]+)\]/)?.[1];
+      const figure = afterFix && candidate.placeholders.find(p=>p.includes(']('+afterFix+')'));
+      candidate.placeholders = figure ? [figure] : [];
+      candidate.itemHasMedia = Boolean(figure);
+      candidate.itemText = candidate.itemText.replace(/^Media References: .*$/m,()=>figure?'Media References: '+figure:'');
+      candidate.title = candidate.plainText = candidate.description = excerpts;
+      candidate.itemText = candidate.itemText.replace(/^News Title: .*$/m, ()=>'News Title: '+fact.trim())
+        .replace(/^Content Summary: .*$/m, ()=>'Content Summary: '+excerpts) +
+        '\n编辑要点：只写这处异常、已采取的措施和受影响的人。不要把历史故障说成仍在发生，不与其他公司的事故混写。不给出复现或上传敏感信息的操作。';
+      return 12;
+    }
+  }
+  if (candidate.radarScore && /private recordings|personal conversations/i.test(text) &&
+      /data breach|unauthorized access/i.test(text)) {
+    candidate.serious = true;
+    candidate.itemText += '\n编辑要点：清楚写出可能涉及哪些记录，区分可能与确认，别暗示所有人都受影响。给录音笔使用者一个能立即做的检查，不编造产品菜单。';
+    return 15;
+  }
   const launch = candidate.title.match(/(?:^|\b(?:launches?|releases?|introduces?)\s+)(Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i);
   if (launch && candidate.radarScore) {
     const subject = launch[1].toLowerCase();
@@ -913,7 +954,16 @@ function rankDailyStory(candidate, previous) {
     candidate.itemText += '\n编辑要点：消息是转述，限定具体产品，回顾年份不是额度所属年份，不代表读者个人已到账。';
     return 43;
   }
-  if (/按住|拖入|选中|快捷键/.test(text) && /松开|松手|只留下|只保留|自动填入|前后对比/.test(text)) return 40;
+  if (/按住|拖入|选中|快捷键/.test(text) && /松开|松手|只留下|只保留|自动填入|前后对比/.test(text)) {
+    candidate.itemText += '\nEvidence Scope: 操作演示，写明一次输入和实际留下的结果。不补未公布的平台支持。';
+    return 40;
+  }
+  if (/遮住|遮挡|裁掉/.test(text) && /图片|照片/.test(text) && /模型/.test(text) && /颜色|数字|文字/.test(text)) {
+    candidate.itemText += '\n编辑要点：先写原文的具体例子。读者不妨用没有个人信息的同一张图，遮住一处再问，看它会不会猜。不要用标题推断成绩或排名。';
+    return 38;
+  }
+  if (candidate.description?.length < 60 && candidate.plainText.length < 60 && /一家|某家|某个/.test(candidate.title) &&
+      !/[\d.]+[bB亿]|官方|公告/.test(candidate.title)) return -65;
   if (/开源|发布/.test(candidate.title) && /局部编辑|局部修改|多轮编辑/.test(text) && /不会影响|保留|不变/.test(text)) {
     candidate.serious = true;
     candidate.editorialPriority = Math.max(65, candidate.editorialPriority);
@@ -1025,7 +1075,7 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
         candidate.editorialPriority = Math.max(candidate.editorialPriority, priority - (age > 24 * 3600000 ? 28 : 0));
       }
       const readerScore = options.replayItems && ['news', 'socialMedia'].includes(candidate.sourceType)
-        ? rankDailyStory(candidate, options.replayItems) : 0;
+        ? rankDailyStory(candidate, options.replayItems, hours) : 0;
       if (!Number.isFinite(readerScore)) continue;
       candidate.score = scoreDailyPromptCandidate(candidate) + readerScore;
       // Offer an edge to fresh, inspectable examples in ordinary sources, not to
@@ -1138,7 +1188,9 @@ export function buildDailyPromptSelection(allUnifiedData, env = {}, options = {}
     .sort((left, right) => right.score - left.score);
   let selectedPriorityLaunches = 0;
   for (const candidate of priorityLaunches) {
-    if (selectedPriorityLaunches >= 3) break;
+    // The project quota fills before social posts. Admit demonstrated releases
+    // and first-party alerts now, still charging every publisher/entity cap.
+    if (selectedPriorityLaunches >= 3 && !(candidate.serious && candidate.editorialPriority >= 60)) continue;
     if (tryAddCandidate(candidate)) selectedPriorityLaunches += 1;
   }
 

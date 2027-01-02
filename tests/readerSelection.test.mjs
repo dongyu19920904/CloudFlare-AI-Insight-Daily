@@ -8,6 +8,28 @@ import { normalizeDailyTopEvidenceLinkLabels } from '../src/dailySectionSanitize
 import { quotedDailyFun } from '../src/dailyFunSection.js';
 
 const now = Date.parse('2027-01-02T01:00:00Z'), date = '2027-01-02';
+test('a paid-tier list is not a coupon; keep the resolution and the right figure, not the other company',()=>{
+  const good='https://img.36krcdn.com/update.jpg', wrong='https://img.36krcdn.com/lead.jpg';
+  const description='新闻背景。Tibo 确认，即便用户关闭分析，Codex 也会发回代码。'+ '背景介绍。'.repeat(120)+
+    'OpenAI 已停用相关功能。后续还要审计。 [图片: '+good+'] 其他公司的 Free、Pro、Max 和 Ultra 用户。';
+  const row={url:'https://www.36kr.com/p/101',title:'OpenAI、Anthropic 隐私事件',description,source:'36氪',type:'news',
+    published_date:new Date(now-3600000).toISOString(),details:{content_html:description+'<img src="'+wrong+'"><img src="'+good+'">'}};
+  const pick=v=>buildDailyPromptSelection({news:[{...row,...v}]},{},{now,replayItems:[]}).selectedContentItems.join('');
+  assert.match(pick({}),/OpenAI 已停用/);
+  assert.ok(pick({}).includes(good) && !pick({}).includes(wrong));
+  assert.doesNotMatch(pick({}),/welfare\/freebie/);
+  assert.match(pick({title:'ChatGPT 优惠限免福利'}),/welfare\/freebie/);
+  assert.doesNotMatch(pick({description:description.replace('确认','未经证实')}),/只写这处异常/);
+});
+test('a nested video source retains the actual clip but cannot inject an unrelated host',()=>{
+  const clip='https://video.twimg.com/amplify_video/123/vid/avc1/1280x720/demo.mp4?tag=29';
+  const row={type:'news',source:'test',title:'AI Mac 语音输入法可以改口',description:'AI 语音输入法按住说话，松开后只留下纠正的时间。',
+    url:'https://x.com/tool/status/2139084602140729603',published_date:new Date(now-3600000).toISOString()};
+  const demo=url=>buildDailyPromptSelection({news:[{...row,details:{content_html:row.description+'<video><source src="'+url+'"></video>'}}]},
+    {},{now,replayItems:[]}).mediaCandidates.flatMap(x=>x.placeholders).join('');
+  assert.ok(demo(clip).includes(clip));
+  assert.equal(demo(clip.replace('twimg.com','twimg.com.example.org')),'');
+});
 test('the page count of a manuscript group is not an edition total; keep the same illustration',()=>{
   const url='https://www.36kr.com/p/4137097086166792';
   const input='## 今日摘要\n\nOpenAI 论文共19125页。\n\n## 今日焦点\n\n### 1. 数学物理论文\n\n[报道]('+url+')。\n\n![旧图注](https://example.net/a.png)\n\n---\n';

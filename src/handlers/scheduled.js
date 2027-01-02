@@ -1547,6 +1547,8 @@ async function generateDailyMarkdown(env, dateStr, selectedContentItems, mediaCa
         ? '\n\n本轮已从当天素材池换入新来源。今日焦点必须写满 10 条，每条使用不同的原始来源 URL；新来源用于补足重复或缺失的条目。'
         : '';
     const finalSourceCheck = [
+        '若候选中同时有模型实测、普通人能试的功能和几起不同的事故，首屏交错排列，前三条不要全是事故。讲清最新影响，不把不同产品的设置混在一起。报道的日期不是故障开始时间。',
+        '读者不需要懂术语也能做一遍。优先用原文的具体例子，写清改了什么、对比看哪里。题目里的问句不等于实验结论。只有转述或节选时保留归因，不补标题之外的排名；不把调侃当事实。',
         '成稿前把你手上的材料想成一段 20 秒的视频：第一句说最意外的结果，镜头放大一处细节，让读者自己看出区别。正文不要出现镜头、旁白等脚本提示。谁做的动作就写谁。',
         '媒体判断不写成官方表态。仓库只写明示的目标平台，示例不等于规范。栏目新闻候选留给对应栏目，不在焦点重复使用。',
         '保留“可能、估计、自述”等限定词，核对数字所属对象和周期，样片不能套用正片价。不确定就略去数字。普通缺陷不写成安全漏洞，复核代码不代表证实全部结论，个人感受不改写成最高、最快或排名。',
@@ -3206,7 +3208,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     debugInfo.dailyMediaBudget = dailyMediaBudget(debugInfo, Boolean(event?.cron && specifiedDate));
     // Spend one optional media read, not a new cron, model request or write.
     let reading;
-    if (dateStr === getISODate() && debugInfo.dailyMediaBudget >= 4) {
+    if (dateStr === getISODate() && debugInfo.dailyMediaBudget >= 3) {
         debugInfo.dailyMediaBudget--;
         reading = await loadReading(dateStr, replayItems);
     }

@@ -6,6 +6,26 @@ import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
 import { buildDailyGenerationPromptInput, getDailyPromptPlan, getDailyPromptItemEventKey } from '../src/dailyGenerationPromptInput.js';
 
 const now = Date.parse('2026-12-16T01:00:00Z');
+test('vendor notice corroborates a dated AI device incident, not an unrelated report or a new fetch target',async()=>{
+  const href='https://www.theverge.com/tech/1234/device-notice';
+  const check=async(host,age)=>{
+    const calls=[];
+    const out=await loadDailyRadar([],[],{now,fetchImpl:async url=>{
+      calls.push(url);
+      if(url===dayUrl)return Response.json({window_hours:24,total_items:2,generated_at:new Date(now),
+        items:[{url:'https://www.theverge.com/other'},{url:'https://'+host+'/notice'}]});
+      if(url.includes('theverge.com/rss'))return new Response('<feed><entry><title>Plaud says someone accessed private recordings</title>'+
+        '<published>'+new Date(now-age*36e5).toISOString()+'</published><link rel="alternate" href="'+href+'"/>'+
+        '<content>AI voice recorder company disclosed a data breach. Only some accounts may be involved. It is not a device failure.</content></entry></feed>');
+      return new Response('',{status:404});
+    }});
+    assert.ok(!calls.some(x=>x.includes(host)));
+    return out.items.length;
+  };
+  assert.equal(await check('security.plaud.ai',2),1);
+  assert.equal(await check('security.notplaud.ai',2),0);
+  assert.equal(await check('security.plaud.ai',25),0);
+});
 const briefUrl = 'https://news.learnprompt.pro/data/daily-brief.json';
 const dayUrl = 'https://news.learnprompt.pro/data/latest-24h.json';
 const github = 'https://blog.github.com/changelog/2026-12-15-copilot-use/';

@@ -149,7 +149,9 @@ function allocateDailyPromptItems(items = []) {
     reserveOne("news", 2);
   }
   reserveOne("project", DAILY_OPEN_SOURCE_MIN);
-  reserveOne("socialMedia", DAILY_SOCIAL_MIN);
+  // A runnable demo belongs ahead of a question-only news post. Keep a
+  // second social slot whenever it doesn't demote that demo.
+  if (!/^Evidence Scope: 操作演示/m.test(reservableSocialItems.at(-2) || '')) reserveOne("socialMedia", DAILY_SOCIAL_MIN);
   reserveOne("news", 2);
 
   const reserved = {

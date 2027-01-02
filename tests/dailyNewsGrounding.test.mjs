@@ -5,6 +5,19 @@ import { buildDailyGenerationPromptInput } from '../src/dailyGenerationPromptInp
 import { extractDailyArticleEvidence, groundDailyNewsSources, isDiscussionMetadataOnly } from '../src/dailyNewsGrounding.js';
 import { getSystemPromptSummarizationStepOne } from '../src/prompt/summarizationPromptStepZero.js';
 import fs from 'node:fs';
+test('short QbitAI RSS items share one dated article read, rejecting an unrelated page or stale article',async()=>{
+  const title='AI 模型实验出现意外结果', row={title,source:'量子位',description:'最新实验',type:'news',url:'https://www.qbitai.com/2027/01/123.html'};
+  const check=async(date,headline=title)=>groundDailyNewsSources({news:[row,{...row,url:row.url.replace('123','124')}]},[],{
+    now:Date.parse('2027-01-02T01:00:00Z'),fetchImpl:async()=>new Response('<div class="article"><h1>'+headline+'</h1>'+
+    '<span class="date">'+date+'</span><span class="time">10:30:00</span><blockquote>署名</blockquote><p>'+
+      '同一套训练数据在不同模型里产生意外结果。'.repeat(12)+'</p><h2>后续</h2></div>',{headers:{'content-type':'text/html'}})});
+  const good=await check('2027-01-01');
+  assert.equal(good.requests,1);
+  assert.equal(good.data.news.length,1);
+  assert.match(good.data.news[0].details.articleEvidence.excerpt,/训练数据/);
+  assert.equal((await check('2026-12-28')).data.news.length,0);
+  assert.equal((await check('2027-01-01','其他文章')).data.news.length,0);
+});
 
 const meta = {
   type: 'news', title: 'Muse Wonder', source: 'Hacker News: Best - meetpateltech',
