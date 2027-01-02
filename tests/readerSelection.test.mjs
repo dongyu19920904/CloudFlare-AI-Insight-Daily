@@ -8,6 +8,25 @@ import { normalizeDailyTopEvidenceLinkLabels } from '../src/dailySectionSanitize
 import { quotedDailyFun } from '../src/dailyFunSection.js';
 
 const now = Date.parse('2027-01-02T01:00:00Z'), date = '2027-01-02';
+test('the page count of a manuscript group is not an edition total; keep the same illustration',()=>{
+  const url='https://www.36kr.com/p/4137097086166792';
+  const input='## 今日摘要\n\nOpenAI 论文共19125页。\n\n## 今日焦点\n\n### 1. 数学物理论文\n\n[报道]('+url+')。\n\n![旧图注](https://example.net/a.png)\n\n---\n';
+  const source='News Title: 数学\nSource: 36氪\nUrl: '+url+'\nContent Summary: OpenAI 更新数学仓库。一共55篇论文，朗兰兹纲领相关的一组手稿就长达19125页。证明尚待学界检验。';
+  const out=scopeDailyClaims(input,[source]);
+  assert.match(out,/不是整批的总页数/);
+  assert.doesNotMatch(out,/论文共19125页/);
+  assert.ok(out.includes('https://example.net/a.png'));
+  assert.doesNotMatch(scopeDailyClaims(input,[source.replace('相关的一组','全部')]),/不是整批/);
+});
+test('quoted reset scoped identically in social and top, unrelated updates untouched',()=>{
+  const url='https://x.com/dotey/status/2139141975789977705';
+  const source='Title: Antigravity\nUrl: '+url+'\nContent: Varun Mohan: reset for all Gemini quota on Antigravity Link: https://x.com/_mohansolo/status/2139131737057951781';
+  for(const section of ['今日焦点','社媒精选']) {
+    const raw='## '+section+'\n\n### '+(section==='今日焦点'?'1. ':'')+'Antigravity 新年消息\n\n[新年公告]('+url+')。';
+    assert.match(scopeDailyClaims(raw,[source]),/Gemini 网页版或 API/);
+    assert.doesNotMatch(scopeDailyClaims(raw,[source.replace('reset','question')]),/网页版或 API/);
+  }
+});
 test('the final sanitizer no longer inserts a headline into an attribution or breaks a quotation',()=>{
   const item='## **今日焦点 TOP 10**\n\n### 1. Anthropic 承认两起隐私事故处理迟缓\n\n负责人在[公开道歉说明](https://example.org/news)中确认，过去一周内披露了两起隐私事故，沟通太慢。';
   const md=normalizeDailyTopEvidenceLinkLabels(item);

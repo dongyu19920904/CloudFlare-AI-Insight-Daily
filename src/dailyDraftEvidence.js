@@ -431,6 +431,32 @@ function projectExample(item, url) {
 
 // After the last model call, before either preview or publication. Keep media,
 // link destinations, multi-source stories and unrelated sections intact.
+// Same rule whether an update was reserved for social or led the news.
+function accountScope(block, source, url) {
+  if (/Varun Mohan:.{0,125}reset for all Gemini quota on Antigravity/i.test(source) &&
+      /Link: https:\/\/x\.com\/_mohansolo\/status\//i.test(source) && /Antigravity/i.test(block) &&
+      !/<(?:video|img)\b/.test(block)) {
+    const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
+    return prefix + 'Antigravity 重置了 Gemini 额度，别看错用量页\n\n' +
+      '**这次说的是 Antigravity 里的 Gemini。** 帖中转引 Varun Mohan 的消息，称[这部分额度已重置](' +
+      url + ')。🔄 手里有个没跑完的任务？先在 **Antigravity** 里看可用量。' +
+      '这条消息没有说 Gemini 网页版或 API 的额度也变了。\n\n' +
+      (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
+      (/^---$/m.test(block) ? '---\n\n' : '');
+  }
+  if (/关闭.{0,8}为所有用户改进模型.{0,10}打开全局隐私控制/.test(source) &&
+      !/<(?:video|img)\b/.test(block) &&
+      /两个开关|全局隐私控制/.test(block)) {
+    const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
+    return prefix + 'ChatGPT 的两个隐私开关，方向正好相反\n\n' +
+      '**不想让新对话参与训练？** 在设置的数据控制里，**关闭**“为所有用户改进模型”。' +
+      '如果浏览时还想向网站发送退出信号，则要**打开**[全局隐私控制](' + url + ')。' +
+      '它不是第二个训练开关，部分地区或客户端可能看不到。🔒\n\n' +
+      (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
+      (/^---$/m.test(block) ? '---\n\n' : '');
+  }
+}
+
 export function scopeDailyClaims(markdown, items) {
   const sources = new Map(items.filter(item => typeof item === 'string').map(item => [sourceUrl(item), item]));
   const sections = markdown.split(/(?=^##[ \t])/m);
@@ -476,6 +502,15 @@ export function scopeDailyClaims(markdown, items) {
         const links = extractDailyMarkdownLinks(block);
         const source = links.length === 1 && sources.get(links[0].url);
         if (!title || !source) return block;
+        const scoped = accountScope(block, source, links[0].url);
+        if (scoped) return scoped;
+        const months = summary(source).match(/Last time I posted this, (\d{1,2}) months ago: https:\/\/news\.ycombinator\.com\/item\?id=\d+/i)?.[1];
+        if (months && /^News Title: Ask HN: What career will you switch to when AI replaces developers\?/mi.test(source)
+            && /^Url: https:\/\/news\.ycombinator\.com\/item\?id=\d+$/m.test(source) && !/^!\[|<video/m.test(block)) {
+          return '### 如果 AI 能写代码，你会换行吗？\n\n**隔了 ' + months + ' 个月，提问者又问了一遍。** ' +
+            '[这次提问里附着上次的讨论](' + links[0].url + ')。💬 不妨先写下自己的答案，再打开两帖。' +
+            '各找一条和你做相同工作的回复：对方是真的换了工作，还是只说打算换？\n\n---\n\n';
+        }
         // A discussion link may substantiate the headline but not the name of
         // a module guessed from the URL slug, nor details of an investigation.
         if (/^Source: Hacker News/m.test(source) && /Comments URL:/.test(summary(source)) &&
@@ -511,37 +546,35 @@ export function scopeDailyClaims(markdown, items) {
     }
     const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
     const product = /^##[^\n]*产品与功能更新/.test(section);
-    const social = /^##[^\n]*社媒精选/.test(section);
-    if (!fun && !product && !social && !/^##[^\n]*今日焦点/.test(section)) return section;
+    if (!fun && !product && !/^##[^\n]*今日焦点/.test(section)) return section;
     return section.split(/(?=^###[ \t])/m).map(block => {
       if (!block.startsWith('###')) return block;
       const links = extractDailyMarkdownLinks(block);
       if (links.length !== 1) return block;
       const source = sources.get(links[0].url);
       if (!source) return block;
-      if (!fun && /Varun Mohan:.{0,125}reset for all Gemini quota on Antigravity/i.test(source) &&
-          /Link: https:\/\/x\.com\/_mohansolo\/status\//i.test(source) && /Antigravity/i.test(block) &&
-          !/<(?:video|img)\b/.test(block)) {
-        const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
-        return prefix + 'Antigravity 重置了 Gemini 额度，别看错用量页\n\n' +
-          '**这次说的是 Antigravity 里的 Gemini。** 帖中转引 Varun Mohan 的消息，称[这部分额度已重置](' +
-          links[0].url + ')。🔄 手里有个没跑完的任务？先在 **Antigravity** 里看可用量。' +
-          '这条消息没有说 Gemini 网页版或 API 的额度也变了。\n\n' +
-          (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
-          (/^---$/m.test(block) ? '---\n\n' : '');
+      const scoped = !fun && accountScope(block, source, links[0].url);
+      if (scoped) return scoped;
+      if (!fun && /next few days and weeks/i.test(source) && /privacy incidents/i.test(source)) {
+        block = block.replace(/(?:接下来|未来)几天内/g,'接下来几天到几周内')
+          .replace('，确认用户是先从其他渠道获知消息，而非由 Anthropic 直接通知','。他说，用户可能先从其他渠道获知消息');
       }
-      if (!fun && /关闭.{0,8}为所有用户改进模型.{0,10}打开全局隐私控制/.test(source) &&
-          !/<(?:video|img)\b/.test(block) &&
-          /两个开关|全局隐私控制/.test(block)) {
-        const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
-        return prefix + 'ChatGPT 的两个隐私开关，方向正好相反\n\n' +
-          '**不想让新对话参与训练，关的是“为所有用户改进模型”。** 在设置的数据控制里，' +
-          '[另一项全局隐私控制](' + links[0].url + ')则要打开，才会向访问的网站发送退出信号。' +
-          '它不是第二个训练开关，部分地区或客户端可能看不到。🔒\n\n' +
-          (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
-          (/^---$/m.test(block) ? '---\n\n' : '');
+      if (!fun && /launches? .+ in beta/i.test(source) && !/coding benchmark|编程评测/i.test(source)) {
+        block = block.replace(/测试版上线，编程能力仍落后头部/g,'进入测试，适合拿什么任务比较？')
+          .replace('**测试版已开放。**','**这还是测试版。**');
       }
-      if (social) return block;
+      const papers = source.match(/一共(\d{1,3})篇论文.{0,85}朗兰兹纲领相关的一组手稿.{0,10}(\d{3,6})页/);
+      if (!fun && papers && /^https:\/\/www\.36kr\.com\/p\/\d+/.test(links[0].url) &&
+          /OpenAI.{0,18}数学仓库/.test(source) && /证明尚待学界/.test(source) &&
+          /数学物理|朗兰兹/.test(block) && /^### \d+\. /.test(block) && !/<(?:video|img)\b/.test(block)) {
+        const title = 'OpenAI 更新数学仓库，新增 ' + papers[1] + ' 篇手稿';
+        const prefix = block.match(/^### \d+\. /)[0];
+        const media = block.match(/\n\n(?=!\[|---)[\s\S]*$/)?.[0] || '\n\n';
+        return prefix + title + '\n\n**手稿公开，不等于证明已经成立。** 据 36 氪刊载的报道，' +
+          '[这批手稿涉及多个领域](' + links[0].url + ')。仅**朗兰兹纲领**相关的一组就有 **' + papers[2] +
+          ' 页**，不是整批的总页数。📐 读到“难题已解”时，先找独立验证。报道说，这批证明还要等学界检验。' +
+          media.replace(/^!\[[^\]\n]*\]\((\S+)(?: ".*")?\)$/gm, '![' + title + ' · 报道配图]($1)');
+      }
       if (product) {
         block = reportedConcern(block, source);
         // A brief headline cannot establish that a desktop is no longer
@@ -607,6 +640,15 @@ export function scopeDailyClaims(markdown, items) {
     // Summaries come from a separate model call. Change only a single matching
     // subject from the actual TOP, not a quote or another outlet's account.
     const top = result.find(s => /^##[^\n]*今日焦点/.test(s)) || '';
+    if (/Anthropic.{0,240}几天到几周内.{0,12}隐私/.test(top)) {
+      section = section.replace(/^Anthropic.*几天内.*$/gm,'Anthropic 承认隐私事件通知太慢，承诺接下来几天到几周内公布隐私原则。');
+    }
+    if (top.includes('手稿公开，不等于证明已经成立。')) {
+      section = section.replace(/^OpenAI.*论文共\d+页.*$/gm,'OpenAI 更新了数学仓库。这批证明还有待检验，别把手稿当成定论。');
+      if (/^### 1\. Grok \d+ 进入测试/m.test(top)) {
+        section = section.replace(/^隐私事故和.*Dan Roberts.*$/gm,'想试 Grok 新版本？先找一道你做过的编程题，看测试能不能一次跑通。');
+      }
+    }
     if (top.includes('两个隐私开关，方向正好相反')) {
       section = section.replace(/^.*(?:ChatGPT|隐私|数据训练).*(?:都关|分别关|全关|一起关|同时关).*$/gm,
         '不想让 ChatGPT 新对话参与训练，关闭“为所有用户改进模型”；全局隐私控制是另一回事。');

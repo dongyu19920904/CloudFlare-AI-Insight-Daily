@@ -91,6 +91,20 @@ test('a repository without README images stays text-only instead of fabricating 
   assert.deepEqual(calls, ['https://api.github.com/repos/elayadesign/ai-design-skills/readme']);
 });
 
+test('a three-request remainder leaves room to verify a real README image', async () => {
+  const project = ['one','two','three'].map(name => row('https://github.com/owner/' + name));
+  const md = '## 开源 TOP 项目\n\n' + project.map(p => '### Project\n\n[Repository](' + p.url + ')').join('\n\n');
+  const result = await enrichDailySourceMedia(md, {project}, {}, {maxRequests:3, fetchImpl:async target => {
+    if (target.endsWith('/readme')) return Response.json({
+      download_url:'https://raw.githubusercontent.com/owner/one/main/README.md',content:btoa('![Demo](demo.png)')});
+    assert.equal(target, 'https://raw.githubusercontent.com/owner/one/main/demo.png');
+    return imageResponse();
+  }});
+  assert.equal(result.insertedCount, 1);
+  assert.equal(result.requestCount, 3);
+  assert.match(result.markdown, /README 展示图/);
+});
+
 test('eight early news pages cannot consume the README budget of three late repositories', async () => {
   const news = Array.from({length:8}, (_, index) => row(`https://news.example.org/${index}`));
   const repos = Array.from({length:3}, (_, index) => row(`https://github.com/owner/project-${index}`));

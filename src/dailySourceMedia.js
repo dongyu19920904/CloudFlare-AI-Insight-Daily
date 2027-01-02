@@ -268,7 +268,10 @@ export async function enrichDailySourceMedia(markdown, allUnifiedData, env = {},
     } catch (error) { row.status = 'skipped'; row.reason = error.message; }
   }
   try {
-    await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
+    // A page/README lookup still needs a second request to verify its image.
+    // Don't spend a small remaining budget on concurrent lookups alone.
+    const workers = Math.max(1, Math.floor((dependencies.maxRequests ?? 18) / 2));
+    await Promise.all(Array.from({ length: Math.min(3, workers, targets.length) }, async () => {
       while (cursor < targets.length && !controller.signal.aborted) await processTarget(targets[cursor++]);
     }));
     let reviewed = content;
