@@ -462,6 +462,14 @@ export function scopeDailyClaims(markdown, items) {
   const sections = markdown.split(/(?=^##[ \t])/m);
   const dates = new Set();
   const result = sections.map(section => {
+    if (/^##[^\n]*(?:相关问题|FAQ)/i.test(section)) {
+      const facts = extractDailyMarkdownLinks(section).map(link => summary(sources.get(link.url) || '')).filter(Boolean);
+      if (facts.length === 1 && /桌面版/.test(facts[0]) && /关闭/.test(facts[0]) &&
+          /停用/.test(facts[0]) && !/网页|移动端|手机/.test(facts[0])) {
+        return section.replace(/如果你用的是网页版或移动端，此次事件不涉及你。/g,
+          '先看你在哪个客户端用过这项功能。').replace(/问题只出在/g, '报道涉及的是');
+      }
+    }
     if (/^##[^\n]*开源\s*TOP/.test(section)) {
       return section.split(/(?=^### )/m).map(block => {
         const links = extractDailyMarkdownLinks(block);

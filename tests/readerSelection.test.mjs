@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { insertReading, loadReading, pickReading } from '../src/waytoagiReading.js';
+import { canLoadReading, insertReading, loadReading, pickReading } from '../src/waytoagiReading.js';
+
+test('three distinct photos permit a bounded reading lookup without using the final request',()=>{
+  const pics=[1,2,3].map(i=>'![image](https://example.org/'+i+'.png)').join('\n');
+  assert.equal(canLoadReading(2,pics),true);
+  assert.equal(canLoadReading(1,pics),false);
+  assert.equal(canLoadReading(2,pics.replace('3.png','1.png')),false);
+  assert.equal(canLoadReading(3,''),true);
+});
+test('a desktop-only source cannot give an all-clear for other clients',()=>{
+  const md='## 相关问题\n**如果你用的是网页版或移动端，此次事件不涉及你。** 据[报道](https://example.org/a)，问题只出在桌面版。[续费](https://www.aivora.cn/)。';
+  const src='News Title: 更新\nUrl: https://example.org/a\nContent Summary: 关闭后桌面版仍上传，已停用。';
+  const out=scopeDailyClaims(md,[src]);
+  assert.doesNotMatch(out,/不涉及你|只出在/);assert.match(out,/续费/);
+  assert.equal(scopeDailyClaims(md,[src+'明确不涉及移动端和网页版。']),md);
+});
 import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
 import { scopeDailyClaims } from '../src/dailyDraftEvidence.js';
 import { fetchDailyAuthors } from '../src/dailyAuthorFeeds.js';

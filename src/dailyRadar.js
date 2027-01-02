@@ -157,8 +157,16 @@ function fromFeed(xml, feed, keys, now) {
     // discovery set and a recent, dated report from a configured publisher.
     const notice = !keys.has(key) && feed.name === 'The Verge' && now - published <= 24 * HOUR &&
       title.match(/^([a-z]{4,24}) says .{0,80}(?:accessed|exposed|shared) .{0,30}(?:private|personal|customer)/i);
-    if (!keys.has(key) && !(notice && [...keys].some(k =>
-      /^security\.[a-z]+\.(?:ai|com)\/notice$/.test(k) && k.split('.')[1] === notice[1].toLowerCase()))) return [];
+    // The vendor bulletin can roll out of the 24h index before the coverage.
+    // Require the same company, affected material and access incident, not
+    // just the brand. This is a discovery key only; never fetch the slug.
+    if (!keys.has(key) && !(notice && [...keys].some(k => {
+      const brand = notice[1].toLowerCase();
+      if (k === 'security.' + brand + '.ai/notice' || k === 'security.' + brand + '.com/notice') return true;
+      const report = k.match(/^www\.engadget\.com\/\d+\/([a-z]+)-([a-z0-9-]{1,180})-were-accessed-in-(?:a-)?(?:cybersecurity-incident|breach)$/);
+      return report && report[1] === brand && ['recordings','transcriptions','messages'].some(word =>
+        report[2].split('-').includes(word) && title.toLowerCase().split(/\W+/).includes(word));
+    }))) return [];
     const html = item.description.replace(/<p>\s*The (?:post|article) <a\b[\s\S]*$/i, '');
     const description = stripHtml(html.replace(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi, '')
       .replace(/<(?:img|video)\b[^>]*>/gi, '')).replace(/(?:\[…\]|…)\s*Read the full story.*$/i, '').slice(0, 900);

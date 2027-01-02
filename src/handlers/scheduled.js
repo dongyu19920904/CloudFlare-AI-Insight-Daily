@@ -49,7 +49,7 @@ import { createOrUpdateGitHubFile, getGitHubFileContent, getGitHubFileSha } from
 import { buildDailyPromptSelection } from '../dailyPromptSelection.js';
 import { groundDailyNewsSources } from '../dailyNewsGrounding.js';
 import { loadDailyRadar, radarCoverage } from '../dailyRadar.js';
-import { loadReading, insertReading } from '../waytoagiReading.js';
+import { canLoadReading, loadReading, insertReading } from '../waytoagiReading.js';
 import { selectAlternateDailySources, shouldReselectDailySources } from '../dailyAlternateSelection.js';
 import {
     buildOpportunityPaths,
@@ -3208,7 +3208,7 @@ export async function handleScheduledDaily(event, env, ctx, specifiedDate = null
     debugInfo.dailyMediaBudget = dailyMediaBudget(debugInfo, Boolean(event?.cron && specifiedDate));
     // Spend one optional media read, not a new cron, model request or write.
     let reading;
-    if (dateStr === getISODate() && debugInfo.dailyMediaBudget >= 3) {
+    if (dateStr === getISODate() && canLoadReading(debugInfo.dailyMediaBudget, dailySummaryMarkdownContent)) {
         debugInfo.dailyMediaBudget--;
         reading = await loadReading(dateStr, replayItems);
     }

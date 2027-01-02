@@ -13,7 +13,7 @@ test('vendor notice corroborates a dated AI device incident, not an unrelated re
     const out=await loadDailyRadar([],[],{now,fetchImpl:async url=>{
       calls.push(url);
       if(url===dayUrl)return Response.json({window_hours:24,total_items:2,generated_at:new Date(now),
-        items:[{url:'https://www.theverge.com/other'},{url:'https://'+host+'/notice'}]});
+        items:[{url:'https://www.theverge.com/other'},{url:'https://'+host+(host.includes('/')?'':'/notice')}]});
       if(url.includes('theverge.com/rss'))return new Response('<feed><entry><title>Plaud says someone accessed private recordings</title>'+
         '<published>'+new Date(now-age*36e5).toISOString()+'</published><link rel="alternate" href="'+href+'"/>'+
         '<content>AI voice recorder company disclosed a data breach. Only some accounts may be involved. It is not a device failure.</content></entry></feed>');
@@ -25,6 +25,12 @@ test('vendor notice corroborates a dated AI device incident, not an unrelated re
   assert.equal(await check('security.plaud.ai',2),1);
   assert.equal(await check('security.notplaud.ai',2),0);
   assert.equal(await check('security.plaud.ai',25),0);
+  const alt='www.engadget.com/2361670/plaud-users-recordings-transcriptions-and-ai-summaries-were-accessed-in-cybersecurity-incident';
+  assert.equal(await check(alt,7),1);
+  assert.equal(await check(alt,25),0);
+  assert.equal(await check(alt.replace('plaud','other'),7),0);
+  assert.equal(await check(alt.replace('recordings','images'),7),0);
+  assert.equal(await check(alt.replace('www.engadget.com','www.engadget.com.example.org'),7),0);
 });
 const briefUrl = 'https://news.learnprompt.pro/data/daily-brief.json';
 const dayUrl = 'https://news.learnprompt.pro/data/latest-24h.json';

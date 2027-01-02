@@ -43,6 +43,14 @@ export async function loadReading(date, previous, fetchImpl = fetch, now = Date.
   } catch { return undefined; }
 }
 
+// When the edition already has three source photos, allow one of two
+// remaining requests for reading. Never borrow from publication capacity.
+export function canLoadReading(budget, markdown) {
+  return budget >= 3 || (budget === 2 && new Set(Array.from(
+    markdown.matchAll(/^!\[[^\]\n]*\]\((https:\/\/[^\s)]+)/gm), m => m[1]
+  )).size >= 3);
+}
+
 export function insertReading(markdown, story, validate) {
   if (!story || markdown.includes(story.url) || markdown.includes(story.title) ||
       /^## [^\n]*知识干货/m.test(markdown)) return markdown;
@@ -50,7 +58,7 @@ export function insertReading(markdown, story, validate) {
   if (at < 0) return markdown;
   const exercise = story.audit
     ? '**自己验一条：** 打开 AI 报告里的第一条引用，找出原句。数字对得上，统计时间和对象也一样吗？只要有一项不同，就别把这条结论发出去。\n\n' +
-      '![日报自制示例：8 人完成试用，不等于 8 人付费](/images/waytoagi-check.svg)'
+      '> **日报自制示例**：原文说「8 人完成试用」，报告写成「8 人付费」。数字没变，意思却变了。'
     : '**动手试试：** ' + story.step;
   const block = '## **🧭 知识干货**\n\n### ' + story.title + '\n\n' +
     '[WaytoAGI 原文](' + story.url + ') · ' + story.date + ' 更新日志 · AI 雷达导读摘录\n\n' +
