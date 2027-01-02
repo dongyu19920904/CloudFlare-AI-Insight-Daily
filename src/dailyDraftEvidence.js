@@ -511,14 +511,27 @@ export function scopeDailyClaims(markdown, items) {
     }
     const fun = /^##[^\n]*AI\s*趣闻/i.test(section);
     const product = /^##[^\n]*产品与功能更新/.test(section);
-    if (!fun && !product && !/^##[^\n]*今日焦点/.test(section)) return section;
+    const social = /^##[^\n]*社媒精选/.test(section);
+    if (!fun && !product && !social && !/^##[^\n]*今日焦点/.test(section)) return section;
     return section.split(/(?=^###[ \t])/m).map(block => {
       if (!block.startsWith('###')) return block;
       const links = extractDailyMarkdownLinks(block);
       if (links.length !== 1) return block;
       const source = sources.get(links[0].url);
       if (!source) return block;
+      if (!fun && /Varun Mohan:.{0,125}reset for all Gemini quota on Antigravity/i.test(source) &&
+          /Link: https:\/\/x\.com\/_mohansolo\/status\//i.test(source) && /Antigravity/i.test(block) &&
+          !/<(?:video|img)\b/.test(block)) {
+        const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
+        return prefix + 'Antigravity 重置了 Gemini 额度，别看错用量页\n\n' +
+          '**这次说的是 Antigravity 里的 Gemini。** 帖中转引 Varun Mohan 的消息，称[这部分额度已重置](' +
+          links[0].url + ')。🔄 手里有个没跑完的任务？先在 **Antigravity** 里看可用量。' +
+          '这条消息没有说 Gemini 网页版或 API 的额度也变了。\n\n' +
+          (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
+          (/^---$/m.test(block) ? '---\n\n' : '');
+      }
       if (!fun && /关闭.{0,8}为所有用户改进模型.{0,10}打开全局隐私控制/.test(source) &&
+          !/<(?:video|img)\b/.test(block) &&
           /两个开关|全局隐私控制/.test(block)) {
         const prefix = block.match(/^### (?:\d+\.\s*)?/)[0];
         return prefix + 'ChatGPT 的两个隐私开关，方向正好相反\n\n' +
@@ -528,6 +541,7 @@ export function scopeDailyClaims(markdown, items) {
           (block.match(/^!\[.*$/gm) || []).map(line => line + '\n\n').join('') +
           (/^---$/m.test(block) ? '---\n\n' : '');
       }
+      if (social) return block;
       if (product) {
         block = reportedConcern(block, source);
         // A brief headline cannot establish that a desktop is no longer

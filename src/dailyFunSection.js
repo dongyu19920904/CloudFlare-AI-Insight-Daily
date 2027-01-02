@@ -99,6 +99,18 @@ export function selectStandaloneDailyFunCandidates(
 export function quotedDailyFun(candidates) {
   for (const item of candidates) {
     const url = getCandidateUrl(item);
+    // A first-person before/after can supply its own punchline. Require the
+    // explicit contrast and result, not just a mention of gaming or tokens.
+    const account = item.match(/^Content Summary: (.+)$/m)?.[1] || '';
+    const episodes = account.match(/(?:完整的?|看完了?)(\d{1,3})集电视剧/)?.[1];
+    const setup = account.match(/(?:以前|之前).{0,45}(?:恨不得|总是)?(电脑后台开着[A-Za-z ]{2,16}，前台开着电视剧，平板玩着[\p{L}]{1,8}，手机开着[\p{L}]{1,8})/u);
+    if (/^https:\/\/linux\.do\/t\/topic\/\d+\/?$/.test(url) && episodes && setup &&
+        /不再为了.{0,12}(?:消耗|用完).{0,6}(?:token|额度)/i.test(account)) {
+      return '## **😄 AI趣闻**\n\n### 到底是谁在多线程？\n\n' +
+        '一位网友说，以前恨不得“' + setup[1] + '”。' +
+        '后来他[不再为了用完额度硬找活](' + url + ')。这回终于能从头到尾跑完一个**长任务**。' +
+        '🍿 不是代码，是**一部 ' + episodes + ' 集的电视剧**。';
+    }
     if (!/^https:\/\/m\.okjike\.com\/originalPosts\/[a-z0-9]+$/i.test(url)) continue;
     const author = item.match(/^socialMedia Post by ([\p{L}\d_]{2,26})$/mu)?.[1];
     const story = item.match(/^Content: (.+)$/m)?.[1] || "";

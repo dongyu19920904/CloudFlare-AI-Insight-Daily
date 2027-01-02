@@ -21,6 +21,7 @@ const FEEDS = [
   { name: 'TechCrunch', url: 'https://techcrunch.com/category/artificial-intelligence/feed/', path: /^techcrunch\.com\/\d{4}\/\d{2}\/\d{2}\//, media: true },
   { name: 'TechRadar', url: 'https://www.techradar.com/feeds.xml', path: /^www\.techradar\.com\/(?:ai-platforms-assistants|computing|entertainment|phones|pro)\/[\w/-]+$/, media: true },
   { name: 'The Decoder', url: 'https://the-decoder.com/feed/', path: /^the-decoder\.com\/[a-z0-9-]+$/, media: true },
+  { name: 'Simon Willison', url: 'https://simonwillison.net/atom/everything/', path: /^simonwillison\.net\/20\d\d\/[A-Z][a-z]{2}\/\d{1,2}\/[a-z0-9-]+$/, atom:true, media:true },
   { name: 'WIRED', url: 'https://www.wired.com/feed/rss', path: /^www\.wired\.com\/story\/[a-z0-9-]+$/, media: true },
 ];
 const HOUR = 3600000;
@@ -170,6 +171,8 @@ function fromFeed(xml, feed, keys, now) {
 // Scoring is based only on text recovered at the publisher, never on radar's translation.
 function utility(item) {
   const text = item.title + ' ' + item.description;
+  if (item.source === 'Simon Willison' && /\b(?:Grok|Gemini|Claude|GPT|DeepSeek|Qwen)[ -]?\d/i.test(item.title) &&
+      /benchmarks?|tested|tried|evaluat(?:ed|ion)|measured/i.test(item.description)) return 4;
   if (/\b(?:launches?|releases?|introduces?)\s+(?:Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i.test(item.title) &&
       !/rumou?r|reportedly|could|might|expected|upcoming|leaked?/i.test(item.title)) return 4;
   // Disclosures name the affected data rather than a launch or a benchmark.
@@ -218,7 +221,10 @@ export async function loadDailyRadar(existing, previous = [], {
     // Start overlapping a verified feed as soon as either index arrives. One GET per publisher.
     for (const feed of FEEDS) {
       if (pending.has(feed) || ![...keys].some(key => feed.path.test(key))) continue;
-      pending.set(feed, get(feed.url, 1500000).catch(() => null));
+      pending.set(feed, get(feed.url, 1500000).catch(() => {
+        (stats.unavailable ??= []).push(feed.name);
+        return null;
+      }));
     }
     return keys;
   }

@@ -55,6 +55,17 @@ test('a model launch and an unrelated story naming its competitors are different
   assert.equal((await replay({...input, existing:[{...incident,title:grok.title}]})).items.length, 0);
 });
 
+test('an indexed author comparison needs its own dated Atom original, not the index copy',async()=>{
+  const post='https://simonwillison.net/2026/Dec/15/grok-5-river-1/';
+  const fetchImpl=async url=>url===briefUrl ? Response.json({generated_at:new Date(now).toISOString(),
+      window_hours:24,total_items:1,items:[{primary_url:post}]}) :
+    url==='https://simonwillison.net/atom/everything/' ? new Response('<feed><entry><title>Grok 5 and River-1-Base</title><link href="'+post+'" rel="alternate"/><published>2026-12-15T22:20:00Z</published><summary>These two labs have announced models this week. Their internal benchmarks should not be confused with independent tests.</summary></entry></feed>'):
+    new Response('',{status:404});
+  const a=await loadDailyRadar([],[],{now,fetchImpl});
+  assert.equal(a.items[0]?.url,post);
+  assert.equal((await loadDailyRadar([],[],{now,fetchImpl:async url=>url.includes('simonwillison.net')?new Response('',{status:403}):fetchImpl(url)})).items.length,0);
+});
+
 test('radar can only discover an original; URLs, copy and timestamps come from the fixed feeds', async () => {
   const attack = {url:'https://openai.com.evil.invalid/index/fake'};
   const { items, stats, calls } = await replay({ index: [...stories, attack] });

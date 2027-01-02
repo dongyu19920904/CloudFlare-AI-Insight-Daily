@@ -4,8 +4,23 @@ import { insertReading, loadReading, pickReading } from '../src/waytoagiReading.
 import { buildDailyPromptSelection } from '../src/dailyPromptSelection.js';
 import { scopeDailyClaims } from '../src/dailyDraftEvidence.js';
 import { fetchDailyAuthors } from '../src/dailyAuthorFeeds.js';
+import { normalizeDailyTopEvidenceLinkLabels } from '../src/dailySectionSanitizer.js';
+import { quotedDailyFun } from '../src/dailyFunSection.js';
 
 const now = Date.parse('2027-01-02T01:00:00Z'), date = '2027-01-02';
+test('the final sanitizer no longer inserts a headline into an attribution or breaks a quotation',()=>{
+  const item='## **今日焦点 TOP 10**\n\n### 1. Anthropic 承认两起隐私事故处理迟缓\n\n负责人在[公开道歉说明](https://example.org/news)中确认，过去一周内披露了两起隐私事故，沟通太慢。';
+  const md=normalizeDailyTopEvidenceLinkLabels(item);
+  assert.match(md,/在公开道歉说明中确认，\[过去一周内披露了两起隐私事故\]/);
+  assert.equal(normalizeDailyTopEvidenceLinkLabels(md),md);
+  const quote=item.replace('过去一周内披露了两起隐私事故','他说「周四下午三点，不对，是周五」');
+  assert.equal(normalizeDailyTopEvidenceLinkLabels(quote),quote);
+});
+test('a funny contrast requires the original first-person result',()=>{
+  const src='News Title: 注意力\nUrl: https://linux.do/t/topic/3466542\nContent Summary: 我不再为了去消耗这些token。能看一部完整的54集电视剧。以前恨不得电脑后台开着codex，前台开着电视剧，平板玩着金铲铲，手机开着抖音。';
+  assert.match(quotedDailyFun([src]),/54 集的电视剧/);
+  assert.equal(quotedDailyFun([src.replace('54集','很多集')]),'');
+});
 const row = {
   title:'如何为智能体设置独立的验收步骤',
   url:'https://waytoagi.feishu.cn/wiki/MA4KwWwO4iwQKEkb91bcA0Apnjc', date:'2026-12-31',

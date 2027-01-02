@@ -367,6 +367,7 @@ function collectStandaloneFunStories(buckets) {
       if (item.serious || item.radarScore || item.change || item.isWelfare || item.isLowEvidenceAiWorkflowPitch ||
           item.isOfficialMajorModelLaunch || item.isFirstPartyMajorModelLaunch) return false;
       const story = item.plainText;
+      if (item.readerAnecdote) return true;
       if (item.sourceType === 'socialMedia' && (hasVisualMishap(story) || hasEditingDemo(item.title + ' ' + story))) return true;
       return story.length >= 35 &&
         /我|自己|同事|朋友|网友|用户|程序员|开发者|\b(?:I|my|we)\b/i.test(story) &&
@@ -581,6 +582,7 @@ function getDailyPromptEntityKey(candidate) {
 }
 
 function getDailyPromptEntityCountKey(candidate) {
+  if (candidate.privacySetting) return 'editorial:training-settings';
   if (candidate.launchSubject) return 'editorial:' + candidate.launchSubject;
   // An actionable service incident is not a feature announcement. Keep one alert,
   // and one cross-vendor benchmark, rather than attributing a table to its winner.
@@ -873,11 +875,13 @@ function repeatedRelease(title, previous) {
 
 function rankDailyStory(candidate, previous) {
   const text = candidate.title + ' ' + candidate.plainText;
-  const launch = candidate.title.match(/\b(?:launches?|releases?|introduces?)\s+(Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i);
+  const launch = candidate.title.match(/(?:^|\b(?:launches?|releases?|introduces?)\s+)(Grok|GPT|Gemini|Claude|DeepSeek|Qwen)[ -]?\d/i);
   if (launch && candidate.radarScore) {
     const subject = launch[1].toLowerCase();
     candidate.launchSubject = ({grok:'xai', gpt:'openai', gemini:'google', claude:'anthropic'})[subject] || subject;
     if (/\bbeta\b|preview/i.test(candidate.title)) candidate.itemText += '\n编辑要点：这是测试版，不等于正式全量。保留产品和发布主体；拿来对比的公司不是发布方。';
+    if (/benchmarks?/i.test(text)) candidate.itemText += '\n编辑要点：只写标题第一个模型。厂内测试不是独立评测，必须区分。不要重述另一款旧模型。';
+    candidate.editorialPriority = Math.max(75, candidate.editorialPriority);
   }
   const official = isOfficialDailyPublisher(candidate.url);
   const incident = /privacy incidents?|data (?:breach|leak)|隐私事故|数据泄露|安全事件/i.test(text);
@@ -895,9 +899,15 @@ function rankDailyStory(candidate, previous) {
   // Do not reward a stray AI mention several screens below an unrelated headline.
   if (!candidate.change && !hasAiRelevanceSignal(candidate.title + ' ' + candidate.plainText.slice(0,500)) &&
       !hasEditingDemo(text) && !official && candidate.description?.length > 900) return -Infinity;
-  if (candidate.serious && /全局隐私控制|global privacy control/i.test(text) && /改进模型|模型训练|训练模型/.test(text)) {
+  if (candidate.serious && /关闭.{0,8}为所有用户改进模型.{0,10}打开全局隐私控制/.test(text)) {
+    candidate.privacySetting = true;
+    candidate.editorialPriority = Math.max(33, candidate.editorialPriority);
     candidate.itemText += '\n编辑要点：这是设置说明，不是新功能或会员权益。若保留，应逐项按来源核对方向：关闭“为所有用户改进模型”，有该设置时开启全局隐私控制。标题、摘要和正文不能说两个都关。';
-    return -32;
+    return 26;
+  }
+  if (/我|自己/.test(text) && /注意力|专注力/.test(text) && /刷剧|电视剧|追剧/.test(text) && /token|额度/i.test(text)) {
+    candidate.readerAnecdote = true;
+    return -36;
   }
   if (/reset for all .*quota on|reset for all .*limits on/i.test(text) && /Link: https:\/\/x\.com\//.test(text)) {
     candidate.itemText += '\n编辑要点：消息是转述，限定具体产品，回顾年份不是额度所属年份，不代表读者个人已到账。';

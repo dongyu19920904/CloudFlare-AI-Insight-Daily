@@ -170,6 +170,20 @@ export function normalizeDailyTopEvidenceLinkLabels(markdown) {
     }
     const shouldUseFactLabel = isDailySourceTagLinkLabel(cleanLabel) ||
       (countDailyHighlightCharacters(cleanLabel) > 24 && !action);
+    // A headline is not a grammatical replacement for "报道" or "说明".
+    // Move that URL to a nearby clause, without generating or deleting prose.
+    if (shouldUseFactLabel && factLabel.length > 14 && cleanLabel !== factLabel &&
+        /报道|说明|讨论帖|访谈|公告|实测|帖子|视频/.test(cleanLabel) &&
+        !/(?:技术细节|实测记录|对这项消息的报道)$/.test(cleanLabel)) {
+      const tail = item.block.slice(item.block.indexOf(originalLink) + originalLink.length).split('\n')[0];
+      const clause = tail.match(/^(中确认，|中表示，|里自述：|披露，|称|指出，|中|里|显示，|演示了一个细节：)?([^，：。；！？\n[\]*]{6,21})(?=[，。；！？])/u);
+      if (clause && !/[「」“”《》()（）]|点赞|个赞|评论数|回复数/.test(clause[2]) && !isDailySourceTagLinkLabel(clause[2])) {
+        output = output.replace(item.block, () => item.block.replace(originalLink + clause[0], () =>
+          cleanLabel + (clause[1] || '') + '[' + clause[2] + '](' + sourceLink.url + ')'));
+        continue;
+      }
+      if (/(?:报道|说明|讨论帖|访谈|公告|实测|帖子|视频)/.test(cleanLabel)) continue;
+    }
     if (!shouldUseFactLabel && cleanLabel === sourceLink.title) continue;
 
     const normalizedBlock = item.block.replace(
